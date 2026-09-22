@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1788161117717,
+      "tag": "0000_colossal_maelstrom",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1789494061148,
+      "tag": "0001_useful_gateway",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790108672905,
+      "tag": "0002_confused_tony_stark",
+      "breakpoints": true
+    }
+  ]
+}

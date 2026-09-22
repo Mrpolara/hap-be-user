@@ -1,0 +1,37 @@
+// src/config/logger.config.ts
+
+import { ConfigService } from '@nestjs/config';
+import { Params } from 'nestjs-pino';
+
+export const loggerConfig = (config: ConfigService): Params => {
+    const isDevelopment =
+        config.getOrThrow<string>('NODE_ENV') === 'development';
+    return {
+        pinoHttp: {
+            level: config.get<string>('LOG_LEVEL') ?? 'info',
+
+            ...(isDevelopment && {
+                transport: {
+                    targets: [
+                        {
+                            target: 'pino-pretty',
+                            level: 'info',
+                            options: { colorize: true },
+                        },
+                    ],
+                },
+            }),
+
+            redact: {
+                paths: [
+                    'req.headers.authorization',
+                    'req.headers.cookie',
+                    'req.headers["x-api-key"]',
+                    'req.headers["postman-token"]',
+                    'res.headers["set-cookie"]',
+                ],
+                censor: '[REDACTED]',
+            },
+        },
+    };
+};
