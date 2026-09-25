@@ -1,3 +1,5 @@
+// src/database/schema/owner-documents.ts
+
 import { index, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
 import { documentStatusEnum, documentTypeEnum } from './enums';

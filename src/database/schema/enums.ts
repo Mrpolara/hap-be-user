@@ -2,8 +2,6 @@
 
 import { pgEnum } from 'drizzle-orm/pg-core';
 
-export const otpPurposeEnum = pgEnum('otp_purpose', ['sign_in', 'link_phone']);
-
 export const priceUnitEnum = pgEnum('price_unit', ['hour', 'day', 'ride']);
 
 export const vehicleTypeEnum = pgEnum('vehicle_type', ['moped', 'bike', 'car']);

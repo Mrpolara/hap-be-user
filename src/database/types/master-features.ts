@@ -1,10 +1,10 @@
 // src/database/types/master-features.ts
 
-import { extraFeatures } from '@/database/schema';
+import { masterFeatures } from '@/database/schema';
 
-export type MasterFeature = typeof extraFeatures.$inferSelect;
+export type MasterFeature = typeof masterFeatures.$inferSelect;
 
-export type NewMasterFeature = typeof extraFeatures.$inferInsert;
+export type NewMasterFeature = typeof masterFeatures.$inferInsert;
 
 export type UpdateMasterFeature = Partial<
     Omit<NewMasterFeature, 'id' | 'createdAt' | 'updatedAt'>

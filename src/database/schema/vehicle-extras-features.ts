@@ -1,4 +1,4 @@
-// src/database/schema/vehicle-extras.ts
+// src/database/schema/vehicle-extras-features.ts
 
 import {
     boolean,
@@ -9,10 +9,10 @@ import {
     uuid,
 } from 'drizzle-orm/pg-core';
 
-import { extraFeatures } from './master-features';
+import { masterFeatures } from './master-features';
 import { vehicles } from './vehicles';
 
-export const vehicleExtras = pgTable(
+export const vehicleExtrasFeatures = pgTable(
     'vehicle_extras_features',
     {
         id: uuid('id').defaultRandom().primaryKey(),
@@ -25,7 +25,7 @@ export const vehicleExtras = pgTable(
 
         extraFeatureId: uuid('extra_feature_id')
             .notNull()
-            .references(() => extraFeatures.id, {
+            .references(() => masterFeatures.id, {
                 onDelete: 'restrict',
             }),
 

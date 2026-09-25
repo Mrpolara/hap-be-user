@@ -1,3 +1,5 @@
+// src/database/schema/owners.ts
+
 import {
     index,
     pgTable,

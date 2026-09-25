@@ -1,4 +1,4 @@
-// src/database/types/owner-profiles.ts
+// src/database/types/owners.ts
 
 import { owners } from '@/database/schema';
 

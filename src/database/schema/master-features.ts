@@ -1,4 +1,4 @@
-// src/database/schema/extra-features.ts
+// src/database/schema/master-features.ts
 
 import {
     boolean,
@@ -9,7 +9,7 @@ import {
     varchar,
 } from 'drizzle-orm/pg-core';
 
-export const extraFeatures = pgTable(
+export const masterFeatures = pgTable(
     'master_features',
     {
         id: uuid('id').defaultRandom().primaryKey(),

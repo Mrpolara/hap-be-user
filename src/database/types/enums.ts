@@ -14,7 +14,6 @@ import type {
     transmissionEnum,
     vehicleStatusEnum,
     vehicleTypeEnum,
-    otpPurposeEnum,
     verificationStatusEnum,
 } from '@/database/schema/enums';
 
@@ -43,8 +42,6 @@ export type Transmission = (typeof transmissionEnum.enumValues)[number];
 export type VehicleStatus = (typeof vehicleStatusEnum.enumValues)[number];
 
 export type VehicleType = (typeof vehicleTypeEnum.enumValues)[number];
-
-export type OtpPurpose = (typeof otpPurposeEnum.enumValues)[number];
 
 export type VerificationStatus =
     (typeof verificationStatusEnum.enumValues)[number];
