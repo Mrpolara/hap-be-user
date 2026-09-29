@@ -11,6 +11,12 @@ import type {
 import { customers } from '@/database/schema';
 import type { Customer, NewCustomer } from '@/database/types';
 
+/**
+ * Provides database operations for customer profiles.
+ *
+ * This repository is responsible only for customer persistence
+ * and database queries.
+ */
 @Injectable()
 export class CustomersRepository {
     constructor(
@@ -18,6 +24,13 @@ export class CustomersRepository {
         private readonly db: DrizzleDb,
     ) {}
 
+    /**
+     * Finds a customer by customer profile ID.
+     *
+     * @param customerId Customer profile ID.
+     * @param db Database connection or transaction to use.
+     * @returns The customer profile when found, otherwise undefined.
+     */
     async findById(
         customerId: string,
         db: DrizzleDbOrTx = this.db,
@@ -27,6 +40,13 @@ export class CustomersRepository {
         });
     }
 
+    /**
+     * Finds a customer by the associated user ID.
+     *
+     * @param userId User ID associated with the customer profile.
+     * @param db Database connection or transaction to use.
+     * @returns The customer profile when found, otherwise undefined.
+     */
     async findByUserId(
         userId: string,
         db: DrizzleDbOrTx = this.db,
@@ -36,6 +56,13 @@ export class CustomersRepository {
         });
     }
 
+    /**
+     * Creates a new customer profile.
+     *
+     * @param data Customer profile data.
+     * @param db Database connection or transaction to use.
+     * @returns The newly created customer profile.
+     */
     async create(
         data: NewCustomer,
         db: DrizzleDbOrTx = this.db,

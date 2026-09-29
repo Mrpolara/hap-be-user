@@ -11,6 +11,12 @@ import type {
 import { bookings } from '@/database/schema';
 import type { Booking } from '@/database/types';
 
+/**
+ * Provides database operations for customer bookings.
+ *
+ * This repository is responsible only for retrieving booking data
+ * belonging to customer profiles.
+ */
 @Injectable()
 export class CustomersBookingsRepository {
     constructor(
@@ -18,6 +24,15 @@ export class CustomersBookingsRepository {
         private readonly db: DrizzleDb,
     ) {}
 
+    /**
+     * Retrieves all bookings belonging to a customer.
+     *
+     * Results are ordered from newest to oldest based on creation time.
+     *
+     * @param customerId Customer profile ID.
+     * @param db Database connection or transaction to use.
+     * @returns All bookings belonging to the customer.
+     */
     async findByCustomerId(
         customerId: string,
         db: DrizzleDbOrTx = this.db,

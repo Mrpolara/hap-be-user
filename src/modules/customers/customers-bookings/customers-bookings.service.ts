@@ -8,6 +8,12 @@ import { CustomersRepository } from '../customers.repository';
 
 import { CustomersBookingsRepository } from './customers-bookings.repository';
 
+/**
+ * Provides business logic for retrieving customer bookings.
+ *
+ * Resolves the authenticated user to a customer profile before
+ * retrieving the customer's bookings.
+ */
 @Injectable()
 export class CustomersBookingsService {
     constructor(
@@ -15,6 +21,13 @@ export class CustomersBookingsService {
         private readonly customersRepository: CustomersRepository,
     ) {}
 
+    /**
+     * Retrieves all bookings belonging to the authenticated customer.
+     *
+     * @param userId Authenticated user ID.
+     * @returns All bookings associated with the customer.
+     * @throws NotFoundException When the customer profile does not exist.
+     */
     async findByUserId(userId: string): Promise<Booking[]> {
         const customer = await this.customersRepository.findByUserId(userId);
 

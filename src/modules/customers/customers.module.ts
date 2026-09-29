@@ -2,6 +2,7 @@
 
 import { Module } from '@nestjs/common';
 
+import { DatabaseModule } from '@/database/database.module';
 import { UsersModule } from '@/modules/users/users.module';
 
 import { CustomersAddressesModule } from './customers-addresses/customers-addresses.module';
@@ -10,8 +11,14 @@ import { CustomersDocumentsModule } from './customers-documents/customers-docume
 import { CustomersController } from './customers.controller';
 import { CustomersRepository } from './customers.repository';
 import { CustomersService } from './customers.service';
-import { DatabaseModule } from '@/database/database.module';
 
+/**
+ * Provides the customer feature and its related submodules.
+ *
+ * Customer functionality is split into focused submodules such as
+ * addresses, bookings, and documents so additional customer features
+ * can be added independently as the application grows.
+ */
 @Module({
     imports: [
         DatabaseModule,

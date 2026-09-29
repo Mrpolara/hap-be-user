@@ -2,13 +2,20 @@
 
 import { Module } from '@nestjs/common';
 
+import { DatabaseModule } from '@/database/database.module';
+
 import { CustomersRepository } from '../customers.repository';
 
+import { CustomersAddressesController } from './customers-addresses.controller';
 import { CustomersAddressesRepository } from './customers-addresses.repository';
 import { CustomersAddressesService } from './customers-addresses.service';
-import { DatabaseModule } from '@/database/database.module';
-import { CustomersAddressesController } from './customers-addresses.controller';
 
+/**
+ * Provides the customer addresses feature.
+ *
+ * Registers the controller, service, and repository required to
+ * manage addresses belonging to customer profiles.
+ */
 @Module({
     imports: [DatabaseModule],
     providers: [
