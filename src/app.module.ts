@@ -9,11 +9,13 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { loggerConfig } from './config/logger.config';
 import { AppValidationPipe } from './common/pipes/validation.pipe';
 import { envSchema } from './config/env.validation';
-import { UsersModule } from './modules/users/users.module';
 import { twilioConfig } from './integrations/twilio/twilio.config';
 import { databaseConfig } from './database/database.config';
 import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { OwnerModule } from './modules/owner/owner.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
     imports: [
@@ -30,8 +32,10 @@ import { CustomersModule } from './modules/customers/customers.module';
         }),
 
         AuthModule,
-        UsersModule,
         CustomersModule,
+        OwnerModule,
+        UsersModule,
+        HealthModule,
     ],
 
     providers: [

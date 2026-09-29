@@ -33,8 +33,10 @@ export const envSchema = z.object({
 
     // ? INFO: TWILIO CONFIG
     TWILIO_ACCOUNT_SID: z.string().min(1),
-    TWILIO_AUTH_TOKEN: z.string().min(1),
     TWILIO_VERIFY_SERVICE_SID: z.string().min(1),
+    TWILIO_API_KEY: z.string().min(1),
+    TWILIO_API_SECRET: z.string().min(1),
+    // TWILIO_AUTH_TOKEN: z.string().min(1),
 
     // ? INFO: META CONFIG
     // META_APP_ID: z.string().min(1),

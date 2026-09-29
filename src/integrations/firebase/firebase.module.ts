@@ -1,15 +1,15 @@
 // src/integrations/firebase/firebase.module.ts
 
-import { Module, OnModuleInit } from '@nestjs/common';
-import { ConfigModule, ConfigType } from '@nestjs/config';
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
 import { firebaseConfig } from './firebase.config';
 import { FirebaseService } from './firebase.service';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { FIREBASE_AUTH } from './firebase.constants';
 
+import type { ConfigType } from '@nestjs/config';
 @Module({
     imports: [ConfigModule.forFeature(firebaseConfig)],
     providers: [
@@ -35,13 +35,4 @@ import { FIREBASE_AUTH } from './firebase.constants';
     ],
     exports: [FirebaseService],
 })
-export class FirebaseModule implements OnModuleInit {
-    constructor(
-        @InjectPinoLogger(FirebaseModule.name)
-        private readonly logger: PinoLogger,
-    ) {}
-
-    onModuleInit() {
-        this.logger.info('Firebase connected successfully...');
-    }
-}
+export class FirebaseModule {}

@@ -189,9 +189,8 @@ export class AuthService {
             code,
         );
 
-        if (verification.status !== 'approved') {
+        if (verification.status !== 'approved')
             throw new UnauthorizedException('Invalid or expired OTP');
-        }
 
         const user = await this.usersService.findOrCreateByPhone(phone);
 
@@ -235,17 +234,15 @@ export class AuthService {
             throw new UnauthorizedException('Invalid refresh token');
         }
 
-        if (payload.type !== 'refresh' || !payload.sub || !payload.sid) {
+        if (payload.type !== 'refresh' || !payload.sub || !payload.sid)
             throw new UnauthorizedException('Invalid refresh token');
-        }
 
         const session = await this.sessionRepository.findActiveById(
             payload.sid,
         );
 
-        if (!session || session.userId !== payload.sub) {
+        if (!session || session.userId !== payload.sub)
             throw new UnauthorizedException('Session is invalid or revoked');
-        }
 
         const currentRefreshTokenHash = this.hashToken(refreshToken);
 
@@ -262,17 +259,14 @@ export class AuthService {
             newRefreshTokenHash,
         );
 
-        if (!rotatedSession) {
+        if (!rotatedSession)
             throw new UnauthorizedException(
                 'Refresh token has already been used',
             );
-        }
 
         const user = await this.usersService.findById(payload.sub);
 
-        if (!user) {
-            throw new UnauthorizedException('User not found');
-        }
+        if (!user) throw new UnauthorizedException('User not found');
 
         return {
             user,
