@@ -2,7 +2,39 @@
 
 import { ApiProperty } from '@nestjs/swagger';
 
-import { AuthUserResponseDto } from '../auth-user.dto';
+import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
+
+/**
+ * Authentication data returned after successful refresh-token rotation.
+ */
+export class RefreshTokenResponseDataDto {
+    /**
+     * Authenticated HAP user.
+     */
+    @ApiProperty({
+        description: 'Authenticated HAP user.',
+        type: () => AuthUserResponseDto,
+    })
+    user: AuthUserResponseDto;
+
+    /**
+     * Newly issued short-lived JWT access token.
+     */
+    @ApiProperty({
+        description: 'New JWT access token.',
+        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+    })
+    accessToken: string;
+
+    /**
+     * Newly issued long-lived JWT refresh token.
+     */
+    @ApiProperty({
+        description: 'New JWT refresh token.',
+        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+    })
+    refreshToken: string;
+}
 
 /**
  * Response returned after successful refresh-token rotation.
@@ -38,36 +70,4 @@ export class RefreshTokenResponseDto {
         type: () => RefreshTokenResponseDataDto,
     })
     data: RefreshTokenResponseDataDto;
-}
-
-/**
- * Authentication data returned after successful refresh-token rotation.
- */
-export class RefreshTokenResponseDataDto {
-    /**
-     * Authenticated HAP user.
-     */
-    @ApiProperty({
-        description: 'Authenticated HAP user.',
-        type: () => AuthUserResponseDto,
-    })
-    user: AuthUserResponseDto;
-
-    /**
-     * Newly issued short-lived JWT access token.
-     */
-    @ApiProperty({
-        description: 'New JWT access token.',
-        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-    })
-    accessToken: string;
-
-    /**
-     * Newly issued long-lived JWT refresh token.
-     */
-    @ApiProperty({
-        description: 'New JWT refresh token.',
-        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-    })
-    refreshToken: string;
 }

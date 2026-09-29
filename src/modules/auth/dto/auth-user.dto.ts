@@ -1,4 +1,4 @@
-// src/modules/auth/dto/response/auth-user.response.dto.ts
+// src/modules/auth/dto/response/auth-user.dto.ts
 
 import { ApiProperty } from '@nestjs/swagger';
 

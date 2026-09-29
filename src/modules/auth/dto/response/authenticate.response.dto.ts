@@ -2,7 +2,41 @@
 
 import { ApiProperty } from '@nestjs/swagger';
 
-import { AuthUserResponseDto } from '../auth-user.dto';
+import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
+
+/**
+ * Authentication data returned after successful Firebase authentication.
+ */
+export class AuthenticateResponseDataDto {
+    /**
+     * Authenticated HAP user.
+     */
+    @ApiProperty({
+        description: 'Authenticated HAP user.',
+        type: () => AuthUserResponseDto,
+    })
+    user: AuthUserResponseDto;
+
+    /**
+     * Short-lived JWT access token.
+     */
+    @ApiProperty({
+        description:
+            'JWT access token used to authenticate protected API requests.',
+        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+    })
+    accessToken: string;
+
+    /**
+     * Long-lived JWT refresh token.
+     */
+    @ApiProperty({
+        description:
+            'JWT refresh token used to obtain a new access token when the current access token expires.',
+        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+    })
+    refreshToken: string;
+}
 
 /**
  * Response returned after successful Firebase authentication.
@@ -38,38 +72,4 @@ export class AuthenticateResponseDto {
         type: () => AuthenticateResponseDataDto,
     })
     data: AuthenticateResponseDataDto;
-}
-
-/**
- * Authentication data returned after successful Firebase authentication.
- */
-export class AuthenticateResponseDataDto {
-    /**
-     * Authenticated HAP user.
-     */
-    @ApiProperty({
-        description: 'Authenticated HAP user.',
-        type: () => AuthUserResponseDto,
-    })
-    user: AuthUserResponseDto;
-
-    /**
-     * Short-lived JWT access token.
-     */
-    @ApiProperty({
-        description:
-            'JWT access token used to authenticate protected API requests.',
-        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-    })
-    accessToken: string;
-
-    /**
-     * Long-lived JWT refresh token.
-     */
-    @ApiProperty({
-        description:
-            'JWT refresh token used to obtain a new access token when the current access token expires.',
-        example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
-    })
-    refreshToken: string;
 }

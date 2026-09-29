@@ -32,10 +32,10 @@ export class LogoutAllResponseDto {
      * No response data is returned after revoking all sessions.
      */
     @ApiProperty({
-        description:
-            'No additional data is returned after revoking all sessions.',
+        description: 'No additional data is returned after sending the OTP.',
         nullable: true,
         example: null,
+        type: Object,
     })
-    data: null;
+    data: Record<string, never> | null;
 }
