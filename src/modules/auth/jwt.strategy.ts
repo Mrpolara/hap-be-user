@@ -8,6 +8,12 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { AccessTokenPayload, AuthenticatedUser } from './auth.types';
 import { SessionRepository } from './session.repository';
 
+/**
+ * Passport strategy responsible for validating JWT access tokens.
+ *
+ * In addition to cryptographically validating the JWT, this strategy
+ * verifies that the associated database session is still active.
+ */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     constructor(
@@ -21,6 +27,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         });
     }
 
+    /**
+     * Validates the decoded access-token payload and its session.
+     *
+     * @param payload Decoded JWT access-token payload.
+     * @returns Authenticated user context attached to the request.
+     * @throws UnauthorizedException When the token payload or session is invalid.
+     */
     async validate(payload: AccessTokenPayload): Promise<AuthenticatedUser> {
         if (payload.type !== 'access' || !payload.sub || !payload.sid) {
             throw new UnauthorizedException('Invalid access token');

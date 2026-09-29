@@ -11,6 +11,12 @@ import type {
 import { sessions } from '@/database/schema';
 import type { NewSession, Session } from '@/database/types';
 
+/**
+ * Handles database operations for authentication sessions.
+ *
+ * Provides session creation, lookup, refresh-token rotation,
+ * and session revocation operations.
+ */
 @Injectable()
 export class SessionRepository {
     constructor(
@@ -18,6 +24,13 @@ export class SessionRepository {
         private readonly db: DrizzleDb,
     ) {}
 
+    /**
+     * Creates a new authentication session.
+     *
+     * @param data Session data to persist.
+     * @param db Database connection or transaction.
+     * @returns The newly created session.
+     */
     async createSession(
         data: NewSession,
         db: DrizzleDbOrTx = this.db,
@@ -27,6 +40,13 @@ export class SessionRepository {
         return session;
     }
 
+    /**
+     * Finds an authentication session by its ID.
+     *
+     * @param sessionId Session ID to search for.
+     * @param db Database connection or transaction.
+     * @returns The session when found, otherwise undefined.
+     */
     async findById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
@@ -36,6 +56,13 @@ export class SessionRepository {
         });
     }
 
+    /**
+     * Finds a session only when it has not been revoked.
+     *
+     * @param sessionId Session ID to search for.
+     * @param db Database connection or transaction.
+     * @returns The active session when found, otherwise undefined.
+     */
     async findActiveById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
@@ -45,6 +72,18 @@ export class SessionRepository {
         });
     }
 
+    /**
+     * Rotates the refresh-token hash for an active session.
+     *
+     * The current hash is included in the update condition so that
+     * an already-used refresh token cannot successfully rotate again.
+     *
+     * @param sessionId Session ID to update.
+     * @param currentRefreshTokenHash Existing refresh-token hash.
+     * @param newRefreshTokenHash New refresh-token hash.
+     * @param db Database connection or transaction.
+     * @returns Updated session when rotation succeeds, otherwise undefined.
+     */
     async rotateRefreshToken(
         sessionId: string,
         currentRefreshTokenHash: string,
@@ -70,6 +109,13 @@ export class SessionRepository {
         return session;
     }
 
+    /**
+     * Revokes a single active authentication session.
+     *
+     * @param sessionId Session ID to revoke.
+     * @param db Database connection or transaction.
+     * @returns Revoked session when found, otherwise undefined.
+     */
     async revokeSession(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
@@ -86,6 +132,12 @@ export class SessionRepository {
         return session;
     }
 
+    /**
+     * Revokes all active sessions belonging to a user.
+     *
+     * @param userId Internal HAP user ID.
+     * @param db Database connection or transaction.
+     */
     async revokeAllUserSessions(
         userId: string,
         db: DrizzleDbOrTx = this.db,

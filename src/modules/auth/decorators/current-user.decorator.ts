@@ -8,6 +8,14 @@ interface AuthenticatedRequest {
     user: AuthenticatedUser;
 }
 
+/**
+ * Extracts the authenticated user from the current HTTP request.
+ *
+ * The user is populated by {@link JwtAuthGuard} and {@link JwtStrategy}
+ * after successful JWT authentication.
+ *
+ * @returns The authenticated user's ID and session ID.
+ */
 export const CurrentUser = createParamDecorator(
     (_data: unknown, context: ExecutionContext): AuthenticatedUser => {
         const request = context

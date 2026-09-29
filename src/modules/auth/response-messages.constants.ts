@@ -1,5 +1,11 @@
 // src/modules/auth/response-messages.constants.ts
 
+/**
+ * Standard success messages returned by Auth module endpoints.
+ *
+ * Keeping response messages centralized ensures consistent API
+ * responses across the authentication module.
+ */
 export const AUTH_RESPONSE_MESSAGES = {
     OTP_SENT: 'OTP sent successfully',
     OTP_VERIFIED: 'OTP verified successfully',

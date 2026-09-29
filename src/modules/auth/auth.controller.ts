@@ -8,6 +8,14 @@ import {
     Post,
     UseGuards,
 } from '@nestjs/common';
+import {
+    ApiBadRequestResponse,
+    ApiBearerAuth,
+    ApiOkResponse,
+    ApiOperation,
+    ApiTags,
+    ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 
 import { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 import { AuthService } from './auth.service';
@@ -25,12 +33,43 @@ import type {
 import { CurrentUser } from './decorators/current-user.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
-@Controller('auth')
+/**
+ * Handles authentication and session management endpoints.
+ *
+ * Supported authentication flows:
+ * - Phone OTP authentication through SMS or WhatsApp.
+ * - Firebase-based authentication.
+ * - Access-token refresh.
+ * - Current-session logout.
+ * - Logout from all active sessions.
+ */
+@ApiTags('Auth')
+@Controller({
+    path: 'auth',
+    version: '1',
+})
 export class AuthController {
     constructor(private readonly authService: AuthService) {}
 
+    /**
+     * Sends an OTP to the user's phone number.
+     *
+     * @param body OTP delivery details including phone number and channel.
+     * @returns Successful response with no data.
+     */
     @Post('otp/send')
     @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: 'Send OTP',
+        description:
+            'Sends a verification OTP to the provided phone number through SMS or WhatsApp.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.OTP_SENT,
+    })
+    @ApiBadRequestResponse({
+        description: 'Invalid phone number or request data.',
+    })
     async sendOtp(@Body() body: SendOtpDto): Promise<AuthApiResponse<null>> {
         await this.authService.sendOtp(
             body.countryCode,
@@ -45,8 +84,28 @@ export class AuthController {
         };
     }
 
+    /**
+     * Verifies a phone OTP and creates an authenticated session.
+     *
+     * @param body Phone number and OTP verification details.
+     * @returns Authenticated user information and token pair.
+     */
     @Post('otp/verify')
     @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: 'Verify OTP',
+        description:
+            'Verifies the OTP and creates a new authenticated session for the user.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.OTP_VERIFIED,
+    })
+    @ApiBadRequestResponse({
+        description: 'Invalid phone number or request data.',
+    })
+    @ApiUnauthorizedResponse({
+        description: 'Invalid or expired OTP.',
+    })
     async verifyOtp(
         @Body() body: VerifyOtpDto,
     ): Promise<AuthApiResponse<OtpVerificationResult>> {
@@ -63,8 +122,25 @@ export class AuthController {
         };
     }
 
+    /**
+     * Authenticates a user using a Firebase ID token.
+     *
+     * @param body Firebase authentication token.
+     * @returns Authenticated user information and token pair.
+     */
     @Post('authenticate')
     @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: 'Authenticate with Firebase',
+        description:
+            'Verifies the Firebase ID token and creates an authenticated HAP session.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
+    })
+    @ApiUnauthorizedResponse({
+        description: 'Invalid or expired Firebase ID token.',
+    })
     async authenticate(
         @Body() body: AuthenticateDto,
     ): Promise<AuthApiResponse<AuthenticateResult>> {
@@ -77,8 +153,26 @@ export class AuthController {
         };
     }
 
+    /**
+     * Rotates the current refresh token and returns a new token pair.
+     *
+     * @param body Refresh token used to create a new token pair.
+     * @returns Authenticated user information and rotated token pair.
+     */
     @Post('refresh')
     @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: 'Refresh access token',
+        description:
+            'Validates and rotates the refresh token to issue a new access and refresh token pair.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
+    })
+    @ApiUnauthorizedResponse({
+        description:
+            'Invalid, expired, revoked, or already-used refresh token.',
+    })
     async refresh(
         @Body() body: RefreshTokenDto,
     ): Promise<AuthApiResponse<AuthenticateResult>> {
@@ -91,9 +185,26 @@ export class AuthController {
         };
     }
 
+    /**
+     * Logs out the currently authenticated session.
+     *
+     * @param currentUser Authenticated user extracted from the JWT session.
+     * @returns Successful response with no data.
+     */
     @Post('logout')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth()
+    @ApiOperation({
+        summary: 'Logout current session',
+        description: 'Revokes the currently authenticated session.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY,
+    })
+    @ApiUnauthorizedResponse({
+        description: 'Missing, invalid, or revoked access token.',
+    })
     async logout(
         @CurrentUser() currentUser: AuthenticatedUser,
     ): Promise<AuthApiResponse<null>> {
@@ -106,9 +217,27 @@ export class AuthController {
         };
     }
 
+    /**
+     * Logs out the user from all active sessions.
+     *
+     * @param currentUser Authenticated user extracted from the JWT session.
+     * @returns Successful response with no data.
+     */
     @Post('logout-all')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
+    @ApiBearerAuth()
+    @ApiOperation({
+        summary: 'Logout all sessions',
+        description:
+            'Revokes all active sessions belonging to the authenticated user.',
+    })
+    @ApiOkResponse({
+        description: AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
+    })
+    @ApiUnauthorizedResponse({
+        description: 'Missing, invalid, or revoked access token.',
+    })
     async logoutAll(
         @CurrentUser() currentUser: AuthenticatedUser,
     ): Promise<AuthApiResponse<null>> {

@@ -22,6 +22,16 @@ import type {
     TokenPair,
 } from './auth.types';
 
+/**
+ * Handles authentication flows and authenticated session management.
+ *
+ * Responsibilities include:
+ * - Phone number normalization.
+ * - OTP delivery and verification.
+ * - Firebase authentication.
+ * - JWT token generation and refresh.
+ * - Session creation and revocation.
+ */
 @Injectable()
 export class AuthService {
     constructor(
@@ -32,10 +42,60 @@ export class AuthService {
         private readonly tokenService: TokenService,
     ) {}
 
+    /**
+     * Creates a SHA-256 hash of a token.
+     *
+     * Refresh tokens are stored as hashes rather than plaintext values.
+     *
+     * @param token Token to hash.
+     * @returns SHA-256 hexadecimal hash.
+     */
     private hashToken(token: string): string {
         return createHash('sha256').update(token).digest('hex');
     }
 
+    /**
+     * Normalizes and validates a phone number.
+     *
+     * The returned phone number is available in both national and
+     * E.164 formats for use by the application and external providers.
+     *
+     * @param countryCode International country calling code.
+     * @param phoneNumber National phone number.
+     * @returns Normalized phone number details.
+     * @throws BadRequestException When the phone number is invalid.
+     */
+
+    private normalizePhone(
+        countryCode: string,
+        phoneNumber: string,
+    ): {
+        countryCode: string;
+        phoneNumber: string;
+        phoneE164: string;
+    } {
+        const parsed = parsePhoneNumberFromString(
+            `+${countryCode}${phoneNumber.trim()}`,
+        );
+
+        if (!parsed || !parsed.isValid()) {
+            throw new BadRequestException('Invalid phone number');
+        }
+
+        return {
+            countryCode: parsed.countryCallingCode,
+            phoneNumber: parsed.nationalNumber,
+            phoneE164: parsed.number,
+        };
+    }
+
+    /**
+     * Creates an authenticated session and generates its token pair.
+     *
+     * @param userId Internal HAP user ID.
+     * @returns Authenticated user information and token pair.
+     * @throws UnauthorizedException When the user cannot be found.
+     */
     private async createAuthenticatedSession(
         userId: string,
     ): Promise<AuthenticateResult | OtpVerificationResult> {
@@ -71,37 +131,32 @@ export class AuthService {
         };
     }
 
-    private normalizePhone(
-        countryCode: string,
-        phoneNumber: string,
-    ): {
-        countryCode: string;
-        phoneNumber: string;
-        phoneE164: string;
-    } {
-        const parsed = parsePhoneNumberFromString(
-            `+${countryCode}${phoneNumber.trim()}`,
-        );
-
-        if (!parsed || !parsed.isValid()) {
-            throw new BadRequestException('Invalid phone number');
-        }
-
-        return {
-            countryCode: parsed.countryCallingCode,
-            phoneNumber: parsed.nationalNumber,
-            phoneE164: parsed.number,
-        };
-    }
-
+    /**
+     * Revokes the currently authenticated session.
+     *
+     * @param sessionId Session ID to revoke.
+     */
     async logout(sessionId: string): Promise<void> {
         await this.sessionRepository.revokeSession(sessionId);
     }
 
+    /**
+     * Revokes all active sessions belonging to a user.
+     *
+     * @param userId Internal HAP user ID.
+     */
     async logoutAll(userId: string): Promise<void> {
         await this.sessionRepository.revokeAllUserSessions(userId);
     }
 
+    /**
+     * Sends a phone verification OTP.
+     *
+     * @param countryCode International country calling code.
+     * @param phoneNumber National phone number.
+     * @param channel OTP delivery channel.
+     * @throws BadRequestException When the phone number is invalid.
+     */
     async sendOtp(
         countryCode: string,
         phoneNumber: string,
@@ -112,6 +167,16 @@ export class AuthService {
         await this.twilioService.sendVerification(phone.phoneE164, channel);
     }
 
+    /**
+     * Verifies a phone OTP and creates an authenticated session.
+     *
+     * @param countryCode International country calling code.
+     * @param phoneNumber National phone number.
+     * @param code OTP verification code.
+     * @returns Authenticated user information and token pair.
+     * @throws BadRequestException When the phone number is invalid.
+     * @throws UnauthorizedException When the OTP is invalid or expired.
+     */
     async verifyOtp(
         countryCode: string,
         phoneNumber: string,
@@ -133,6 +198,13 @@ export class AuthService {
         return this.createAuthenticatedSession(user.id);
     }
 
+    /**
+     * Authenticates a user using a Firebase ID token.
+     *
+     * @param idToken Firebase-issued ID token.
+     * @returns Authenticated user information and token pair.
+     * @throws UnauthorizedException When Firebase authentication fails.
+     */
     async authenticate(idToken: string): Promise<AuthenticateResult> {
         const firebaseUser = await this.firebaseService.verifyIdToken(idToken);
 
@@ -144,6 +216,16 @@ export class AuthService {
         return this.createAuthenticatedSession(user.id);
     }
 
+    /**
+     * Validates and rotates a refresh token.
+     *
+     * Refresh-token rotation ensures that the previous refresh token
+     * cannot be reused after successful rotation.
+     *
+     * @param refreshToken Current refresh token.
+     * @returns Authenticated user information and new token pair.
+     * @throws UnauthorizedException When the token or session is invalid.
+     */
     async refresh(refreshToken: string): Promise<AuthenticateResult> {
         let payload: RefreshTokenPayload;
 

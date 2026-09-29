@@ -1,11 +1,15 @@
 // src/main.ts
 
+import './instrumentation';
 import { VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
-import { AppModule } from './app.module';
 import { Logger } from 'nestjs-pino';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
+import { AppModule } from './app.module';
+
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 
 async function bootstrap() {
@@ -16,15 +20,19 @@ async function bootstrap() {
     );
 
     const configService = app.get(ConfigService);
-    const appPort = configService.getOrThrow<number>('APP_PORT');
+    const appPort = configService.getOrThrow<number>('PORT');
     const appHost = configService.getOrThrow<string>('APP_HOST');
 
     app.useLogger(app.get(Logger));
     app.enableShutdownHooks();
-    app.setGlobalPrefix('api');
-    app.enableVersioning({
-        type: VersioningType.URI,
-        defaultVersion: '1',
+    app.setGlobalPrefix('api', { exclude: ['/health', '/health/(.*)'] });
+    app.enableVersioning({ type: VersioningType.URI });
+
+    const swaggerConfig = new DocumentBuilder().setVersion('1.0').build();
+    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
+
+    SwaggerModule.setup('docs', app, swaggerDocument, {
+        useGlobalPrefix: true,
     });
 
     await app.listen(appPort, appHost);

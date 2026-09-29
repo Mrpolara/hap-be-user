@@ -2,18 +2,18 @@
 
 {
     "name": "hap-be",
-
     "dockerComposeFile": ["../docker/compose.dev.yml"],
-
     "service": "app",
-
     "workspaceFolder": "/app",
-
     "overrideCommand": true,
-
     "shutdownAction": "stopCompose",
 
-    "forwardPorts": [1008],
+    "forwardPorts": [],
+    "mounts": [
+        "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind",
+        "source=${localWorkspaceFolder}/.devcontainer/ssh-config,target=/root/.ssh/config,type=bind,readonly"
+    ],
+    "remoteEnv": { "SSH_AUTH_SOCK": "/ssh-agent" },
 
     "customizations": {
         "vscode": {

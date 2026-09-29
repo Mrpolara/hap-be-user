@@ -8,6 +8,16 @@ COPY package.json package-lock.json ./
 
 FROM base AS development
 ENV NODE_ENV=development
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git \
+        gh \
+        openssh-client \
+        vim \
+        tree \
+        lsof \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 COPY . .
 EXPOSE 1008
@@ -17,9 +27,15 @@ CMD ["npm", "run", "start:dev"]
 
 FROM base AS build
 ENV NODE_ENV=development
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        git \
+        gh \
+        vim \
+        openssh-client \
+    && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 COPY . .
-RUN npm run build
 
 
 
@@ -35,6 +51,6 @@ ENV NODE_ENV=production
 COPY --from=production-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/package.json ./package.json
+COPY --from=build --chown=node:node /app/drizzle ./drizzle
 USER node
-EXPOSE 1008
-CMD ["node", "dist/main.js"]
+CMD ["/bin/sh", "-c", "node dist/scripts/migrate.js && exec node dist/src/main.js"]
