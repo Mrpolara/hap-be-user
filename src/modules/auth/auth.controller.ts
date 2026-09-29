@@ -19,10 +19,20 @@ import {
 
 import { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 import { AuthService } from './auth.service';
-import { AuthenticateDto } from './dto/authenticate.dto';
-import { SendOtpDto } from './dto/send-otp.dto';
-import { VerifyOtpDto } from './dto/verify-otp.dto';
-import { RefreshTokenDto } from './dto/refresh-token.dto';
+
+import { AuthenticateDto } from './dto/request/authenticate.request.dto';
+import { RefreshTokenDto } from './dto/request/refresh-token.request.dto';
+import { SendOtpDto } from './dto/request/send-otp.request.dto';
+import { VerifyOtpDto } from './dto/request/verify-otp.request.dto';
+
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { CurrentUser } from './decorators/current-user.decorator';
+import { AuthenticateResponseDto } from './dto/response/authenticate.response.dto';
+import { LogoutAllResponseDto } from './dto/response/logout-all.response.dto';
+import { LogoutResponseDto } from './dto/response/logout.response.dto';
+import { RefreshTokenResponseDto } from './dto/response/refresh-token.response.dto';
+import { SendOtpResponseDto } from './dto/response/send-otp.response.dto';
+import { VerifyOtpResponseDto } from './dto/response/verify-otp.response.dto';
 
 import type {
     AuthApiResponse,
@@ -30,8 +40,6 @@ import type {
     AuthenticateResult,
     OtpVerificationResult,
 } from './auth.types';
-import { CurrentUser } from './decorators/current-user.decorator';
-import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 /**
  * Handles authentication and session management endpoints.
@@ -57,7 +65,7 @@ export class AuthController {
      * @param body OTP delivery details including phone number and channel.
      * @returns Successful response with no data.
      */
-    @Post('otp/send')
+    @Post('send-otp')
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Send OTP',
@@ -66,6 +74,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.OTP_SENT,
+        type: SendOtpResponseDto,
     })
     @ApiBadRequestResponse({
         description: 'Invalid phone number or request data.',
@@ -90,7 +99,7 @@ export class AuthController {
      * @param body Phone number and OTP verification details.
      * @returns Authenticated user information and token pair.
      */
-    @Post('otp/verify')
+    @Post('verify-otp')
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Verify OTP',
@@ -99,6 +108,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.OTP_VERIFIED,
+        type: VerifyOtpResponseDto,
     })
     @ApiBadRequestResponse({
         description: 'Invalid phone number or request data.',
@@ -137,6 +147,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
+        type: AuthenticateResponseDto,
     })
     @ApiUnauthorizedResponse({
         description: 'Invalid or expired Firebase ID token.',
@@ -168,6 +179,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
+        type: RefreshTokenResponseDto,
     })
     @ApiUnauthorizedResponse({
         description:
@@ -201,6 +213,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY,
+        type: LogoutResponseDto,
     })
     @ApiUnauthorizedResponse({
         description: 'Missing, invalid, or revoked access token.',
@@ -234,6 +247,7 @@ export class AuthController {
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
+        type: LogoutAllResponseDto,
     })
     @ApiUnauthorizedResponse({
         description: 'Missing, invalid, or revoked access token.',
