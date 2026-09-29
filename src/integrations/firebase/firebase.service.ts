@@ -7,6 +7,12 @@ import { FIREBASE_AUTH } from './firebase.constants';
 
 import type { Auth, DecodedIdToken } from 'firebase-admin/auth';
 
+/**
+ * Provides Firebase Authentication operations.
+ *
+ * Handles Firebase ID token verification and translates known Firebase
+ * authentication errors into appropriate application-level exceptions.
+ */
 @Injectable()
 export class FirebaseService {
     constructor(
@@ -17,6 +23,17 @@ export class FirebaseService {
         private readonly logger: PinoLogger,
     ) {}
 
+    /**
+     * Verifies a Firebase ID token.
+     *
+     * Known Firebase token errors are translated into unauthorized
+     * exceptions with safe client-facing messages.
+     *
+     * @param idToken Firebase ID token supplied by the caller.
+     * @returns Decoded and verified Firebase ID token claims.
+     * @throws UnauthorizedException When the token is expired, revoked,
+     * invalid, or otherwise cannot be authenticated.
+     */
     async verifyIdToken(idToken: string): Promise<DecodedIdToken> {
         try {
             return await this.auth.verifyIdToken(idToken);
@@ -48,6 +65,15 @@ export class FirebaseService {
         }
     }
 
+    /**
+     * Extracts the Firebase error code from an unknown error value.
+     *
+     * The runtime check ensures that arbitrary thrown values are handled
+     * safely without assuming a specific error structure.
+     *
+     * @param error Unknown value thrown by Firebase.
+     * @returns Firebase error code when available, otherwise undefined.
+     */
     private getFirebaseErrorCode(error: unknown): string | undefined {
         if (typeof error !== 'object' || error === null || !('code' in error))
             return undefined;
