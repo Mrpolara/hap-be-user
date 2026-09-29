@@ -10,12 +10,32 @@ import type { AuthProvider, User } from '@/database/types';
 import { UserAuthIdentityRepository } from './user-auth-identity.repository';
 import { UsersRepository } from './users.repository';
 
+/**
+ * Represents the phone identity information used to find or create a user.
+ */
 interface PhoneIdentity {
+    /**
+     * Country calling code of the phone number.
+     */
     countryCode: string;
+
+    /**
+     * Phone number without the country calling code.
+     */
     phoneNumber: string;
+
+    /**
+     * Phone number in E.164 format.
+     */
     phoneE164: string;
 }
 
+/**
+ * Provides user management and authentication identity operations.
+ *
+ * Coordinates user persistence with authentication identities and ensures
+ * user creation and identity creation are handled atomically when required.
+ */
 @Injectable()
 export class UsersService {
     constructor(
@@ -27,10 +47,22 @@ export class UsersService {
         private readonly userAuthIdentityRepository: UserAuthIdentityRepository,
     ) {}
 
+    /**
+     * Finds a user by their unique identifier.
+     *
+     * @param userId Unique user identifier.
+     * @returns The matching user, if found.
+     */
     async findById(userId: string): Promise<User | undefined> {
         return this.usersRepository.findById(userId);
     }
 
+    /**
+     * Creates a new user without creating an authentication identity.
+     *
+     * @param data Initial user information.
+     * @returns The newly created user.
+     */
     async createUser(data: {
         language: string | null;
         countryCode?: string | null;
@@ -40,6 +72,18 @@ export class UsersService {
         return this.usersRepository.createUser(data);
     }
 
+    /**
+     * Finds an existing user by phone authentication identity or creates
+     * a new user and corresponding phone identity when none exists.
+     *
+     * User and authentication identity creation are performed within the
+     * same database transaction.
+     *
+     * @param phone Normalized phone identity information.
+     * @returns The existing or newly created user.
+     * @throws Error When an existing authentication identity references
+     * a user that cannot be found.
+     */
     async findOrCreateByPhone(phone: PhoneIdentity): Promise<User> {
         const provider: AuthProvider = 'phone';
 
@@ -87,6 +131,20 @@ export class UsersService {
         });
     }
 
+    /**
+     * Finds an existing user by Firebase authentication identity or creates
+     * a new user and corresponding authentication identity when none exists.
+     *
+     * User and authentication identity creation are performed within the
+     * same database transaction.
+     *
+     * @param firebaseUser Decoded Firebase ID token containing the user's
+     * authentication identity.
+     * @returns The existing or newly created user.
+     * @throws Error When an existing authentication identity references
+     * a user that cannot be found.
+     * @throws Error When the Firebase authentication provider is unsupported.
+     */
     async findOrCreateByFirebaseIdentity(
         firebaseUser: DecodedIdToken,
     ): Promise<User> {
@@ -135,6 +193,14 @@ export class UsersService {
         });
     }
 
+    /**
+     * Maps a Firebase sign-in provider identifier to the application's
+     * authentication provider type.
+     *
+     * @param provider Firebase sign-in provider identifier.
+     * @returns The corresponding application authentication provider.
+     * @throws Error When the Firebase provider is not supported.
+     */
     private resolveFirebaseProvider(provider: string): AuthProvider {
         switch (provider) {
             case 'google.com':
@@ -156,6 +222,13 @@ export class UsersService {
         }
     }
 
+    /**
+     * Updates the editable profile fields of a user.
+     *
+     * @param userId Unique user identifier.
+     * @param data Profile fields to update.
+     * @returns The updated user, if the user exists.
+     */
     async updateProfile(
         userId: string,
         data: {

@@ -11,6 +11,12 @@ import type {
 import { users } from '@/database/schema';
 import type { NewUser, User } from '@/database/types';
 
+/**
+ * Provides database operations for users.
+ *
+ * Encapsulates user queries and mutations while supporting both the
+ * default database connection and transaction-scoped database instances.
+ */
 @Injectable()
 export class UsersRepository {
     constructor(
@@ -18,6 +24,13 @@ export class UsersRepository {
         private readonly db: DrizzleDb,
     ) {}
 
+    /**
+     * Finds a user by their unique identifier.
+     *
+     * @param userId Unique user identifier.
+     * @param db Database instance or transaction to execute the query against.
+     * @returns The matching user, if found.
+     */
     async findById(
         userId: string,
         db: DrizzleDbOrTx = this.db,
@@ -27,6 +40,13 @@ export class UsersRepository {
         });
     }
 
+    /**
+     * Creates a new user record.
+     *
+     * @param data User data to persist.
+     * @param db Database instance or transaction to execute the insert against.
+     * @returns The newly created user.
+     */
     async createUser(
         data: NewUser,
         db: DrizzleDbOrTx = this.db,
@@ -36,6 +56,14 @@ export class UsersRepository {
         return user;
     }
 
+    /**
+     * Updates the editable profile fields of a user.
+     *
+     * @param userId Unique user identifier.
+     * @param data Profile fields to update.
+     * @param db Database instance or transaction to execute the update against.
+     * @returns The updated user, if the user exists.
+     */
     async updateProfile(
         userId: string,
         data: {
