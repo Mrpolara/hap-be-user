@@ -41,6 +41,38 @@ export class UsersRepository {
     }
 
     /**
+     * Finds a user by their email address.
+     *
+     * @param email User email address.
+     * @param db Database instance or transaction to execute the query against.
+     * @returns The matching user, if found.
+     */
+    async findByEmail(
+        email: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<User | undefined> {
+        return db.query.users.findFirst({
+            where: eq(users.email, email),
+        });
+    }
+
+    /**
+     * Finds a user by their E.164 phone number.
+     *
+     * @param phoneE164 Phone number in E.164 format.
+     * @param db Database instance or transaction to execute the query against.
+     * @returns The matching user, if found.
+     */
+    async findByPhoneE164(
+        phoneE164: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<User | undefined> {
+        return db.query.users.findFirst({
+            where: eq(users.phoneE164, phoneE164),
+        });
+    }
+
+    /**
      * Creates a new user record.
      *
      * @param data User data to persist.
@@ -56,12 +88,14 @@ export class UsersRepository {
         return user;
     }
 
+    // src/modules/users/users.repository.ts
+
     /**
      * Updates the editable profile fields of a user.
      *
      * @param userId Unique user identifier.
      * @param data Profile fields to update.
-     * @param db Database instance or transaction to execute the update against.
+     * @param db Database connection or transaction to use.
      * @returns The updated user, if the user exists.
      */
     async updateProfile(
@@ -69,6 +103,8 @@ export class UsersRepository {
         data: {
             firstName?: string;
             lastName?: string;
+            profilePicture?: string;
+            language?: string;
         },
         db: DrizzleDbOrTx = this.db,
     ): Promise<User | undefined> {

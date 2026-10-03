@@ -1,7 +1,7 @@
 // src/modules/auth/auth.types.ts
 
 import type { ApiResponse } from '@/common/types';
-import type { AuthProvider, User } from '@/database/types';
+import type { User } from '@/database/types';
 import type { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 
 /**
@@ -100,5 +100,3 @@ export type AuthApiResponse<TData = unknown> = ApiResponse<
     TData,
     AuthApiResponseMessage
 >;
-
-export type { AuthProvider };

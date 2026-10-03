@@ -75,7 +75,7 @@ export class AuthService {
         phoneE164: string;
     } {
         const parsed = parsePhoneNumberFromString(
-            `+${countryCode}${phoneNumber.trim()}`,
+            `${countryCode}${phoneNumber.trim()}`,
         );
 
         if (!parsed || !parsed.isValid()) {
@@ -200,16 +200,28 @@ export class AuthService {
     /**
      * Authenticates a user using a Firebase ID token.
      *
+     * Firebase is used to verify the external identity. The verified
+     * Firebase email is then used to locate the corresponding HAP user.
+     * HAP creates and manages its own authenticated session and JWTs.
+     *
      * @param idToken Firebase-issued ID token.
      * @returns Authenticated user information and token pair.
-     * @throws UnauthorizedException When Firebase authentication fails.
+     * @throws UnauthorizedException When Firebase authentication fails
+     * or no HAP user exists for the verified email address.
      */
     async authenticate(idToken: string): Promise<AuthenticateResult> {
         const firebaseUser = await this.firebaseService.verifyIdToken(idToken);
 
-        const user =
-            await this.usersService.findOrCreateByFirebaseIdentity(
-                firebaseUser,
+        if (!firebaseUser.email)
+            throw new UnauthorizedException(
+                'Firebase account does not have a verified email address',
+            );
+
+        const user = await this.usersService.findByEmail(firebaseUser.email);
+
+        if (!user)
+            throw new UnauthorizedException(
+                'Please first registered with us via phone number',
             );
 
         return this.createAuthenticatedSession(user.id);

@@ -35,17 +35,15 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
      * @throws UnauthorizedException When the token payload or session is invalid.
      */
     async validate(payload: AccessTokenPayload): Promise<AuthenticatedUser> {
-        if (payload.type !== 'access' || !payload.sub || !payload.sid) {
+        if (payload.type !== 'access' || !payload.sub || !payload.sid)
             throw new UnauthorizedException('Invalid access token');
-        }
 
         const session = await this.sessionRepository.findActiveById(
             payload.sid,
         );
 
-        if (!session || session.userId !== payload.sub) {
+        if (!session || session.userId !== payload.sub)
             throw new UnauthorizedException('Session is invalid or revoked');
-        }
 
         return {
             userId: payload.sub,

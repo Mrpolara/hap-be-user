@@ -5,7 +5,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
 
 /**
- * Authentication data returned after successful Firebase authentication.
+ * Authentication data returned after successful Firebase authentication
+ * and HAP user lookup.
  */
 export class AuthenticateResponseDataDto {
     /**
@@ -41,8 +42,9 @@ export class AuthenticateResponseDataDto {
 /**
  * Response returned after successful Firebase authentication.
  *
- * The response contains the authenticated user and a newly created
- * HAP access and refresh token pair.
+ * Firebase verifies the external identity, while HAP creates its own
+ * authenticated session and returns the corresponding access and
+ * refresh token pair.
  */
 export class AuthenticateResponseDto {
     /**

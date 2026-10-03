@@ -25,10 +25,13 @@ async function bootstrap() {
 
     app.useLogger(app.get(Logger));
     app.enableShutdownHooks();
-    app.setGlobalPrefix('api', { exclude: ['/health', '/health/(.*)'] });
+    app.setGlobalPrefix('api', { exclude: ['/health', '/health/{*path}'] });
     app.enableVersioning({ type: VersioningType.URI });
 
-    const swaggerConfig = new DocumentBuilder().setVersion('1.0').build();
+    const swaggerConfig = new DocumentBuilder()
+        .setVersion('1.0')
+        .addBearerAuth()
+        .build();
     const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
 
     SwaggerModule.setup('docs', app, swaggerDocument, {

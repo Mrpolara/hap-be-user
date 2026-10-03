@@ -15,6 +15,7 @@ import {
     ApiOperation,
     ApiTags,
     ApiUnauthorizedResponse,
+    ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 
 import { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
@@ -110,7 +111,7 @@ export class AuthController {
         description: AUTH_RESPONSE_MESSAGES.OTP_VERIFIED,
         type: VerifyOtpResponseDto,
     })
-    @ApiBadRequestResponse({
+    @ApiUnprocessableEntityResponse({
         description: 'Invalid phone number or request data.',
     })
     @ApiUnauthorizedResponse({
@@ -143,14 +144,15 @@ export class AuthController {
     @ApiOperation({
         summary: 'Authenticate with Firebase',
         description:
-            'Verifies the Firebase ID token and creates an authenticated HAP session.',
+            'Verifies the Firebase ID token, resolves the HAP user by the verified Firebase email, and creates an authenticated HAP session.',
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
         type: AuthenticateResponseDto,
     })
     @ApiUnauthorizedResponse({
-        description: 'Invalid or expired Firebase ID token.',
+        description:
+            'Invalid or expired Firebase ID token, missing verified email, or HAP user not found.',
     })
     async authenticate(
         @Body() body: AuthenticateDto,

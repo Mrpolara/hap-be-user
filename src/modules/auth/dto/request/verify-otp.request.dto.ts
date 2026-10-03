@@ -5,28 +5,39 @@ import { IsNotEmpty, IsString, Matches } from 'class-validator';
 
 export class VerifyOtpDto {
     /**
-     * International country calling code without the `+` prefix.
+     * International dialing country code.
+     *
+     * @example '+91'
      */
     @ApiProperty({
-        description: 'Country calling code without the + prefix.',
-        example: '91',
+        description: 'International dialing country code.',
+        example: '+91',
     })
     @IsString()
     @IsNotEmpty()
-    @Matches(/^\d{1,4}$/, {
-        message: 'countryCode must contain 1 to 4 digits',
+    @Matches(/^\+\d{1,4}$/, {
+        message: 'Country code must be a valid international dialing code',
     })
     countryCode: string;
 
     /**
-     * National phone number without the country calling code.
+     * Phone number without the country code.
+     *
+     * Must contain digits only and must be valid for the
+     * provided country code.
+     *
+     * @example '9876543210'
      */
     @ApiProperty({
-        description: 'Phone number without the country calling code.',
+        description:
+            'Phone number without the country code. Digits only and must be valid for the provided country code.',
         example: '9876543210',
     })
     @IsString()
     @IsNotEmpty()
+    @Matches(/^\d+$/, {
+        message: 'Phone number must contain digits only',
+    })
     phoneNumber: string;
 
     /**

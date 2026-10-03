@@ -1,132 +1,158 @@
 // src/modules/customers/customers.controller.ts
 
 import {
-    ApiBearerAuth,
+    Body,
+    Controller,
+    Get,
+    HttpCode,
+    HttpStatus,
+    Patch,
+    Post,
+    UseGuards,
+} from '@nestjs/common';
+import {
     ApiBadRequestResponse,
+    ApiBearerAuth,
+    ApiConflictResponse,
+    ApiCreatedResponse,
     ApiNotFoundResponse,
     ApiOkResponse,
     ApiOperation,
     ApiTags,
-    ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import {
-    Body,
-    Controller,
-    Get,
-    NotFoundException,
-    Patch,
-    Req,
-    UseGuards,
-} from '@nestjs/common';
 
+import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 
-import { CUSTOMER_RESPONSE_MESSAGES } from './response-messages.constants';
+import { UpdateCustomerProfileRequestDto } from './dto/request/update-customer-profile.request.dto';
+import { GetCustomerProfileResponseDto } from './dto/response/get-customer-profile.response.dto';
+import { UpdateCustomerProfileResponseDto } from './dto/response/update-customer-profile.response.dto';
 import { CustomersService } from './customers.service';
-import { UpdateCustomerProfileDto } from './dto/update-customer-profile.dto';
-
-import type { FastifyRequest } from 'fastify';
-import type { Customer } from '@/database/types';
+import { CUSTOMER_RESPONSE_MESSAGES } from './response-messages.constants';
+import { CreateCustomerProfileResponseDto } from './dto/response/create-customer-profile.response.dto';
+import type { AuthenticatedUser } from '../auth/auth.types';
 import type { CustomerApiResponse } from './customers.types';
 
-/**
- * Handles authenticated customer profile endpoints.
- *
- * Provides access to the authenticated customer's profile and
- * allows supported profile fields to be updated.
- */
 @ApiTags('Customers')
 @ApiBearerAuth()
 @Controller({
-    path: 'customers',
+    path: '',
     version: '1',
 })
-@UseGuards(JwtAuthGuard)
 export class CustomersController {
     constructor(private readonly customersService: CustomersService) {}
 
     /**
-     * Retrieves the authenticated customer's profile.
+     * Retrieves the complete profile of the authenticated customer.
      *
-     * @param request Fastify request containing the authenticated user's ID.
-     * @returns The authenticated customer's profile.
-     * @throws NotFoundException When the customer profile does not exist.
+     * Includes both the associated user profile and customer-specific
+     * profile information.
+     *
+     * @param user Authenticated user context extracted from the access token.
+     * @returns The complete authenticated customer profile.
      */
     @Get('me')
+    @UseGuards(JwtAuthGuard)
+    @HttpCode(HttpStatus.OK)
     @ApiOperation({
-        summary: 'Get my customer profile',
+        summary: 'Get customer profile',
         description:
-            'Retrieves the customer profile associated with the authenticated user.',
+            'Retrieves the profile of the currently authenticated customer.',
     })
     @ApiOkResponse({
-        description:
-            CUSTOMER_RESPONSE_MESSAGES.CUSTOMER_PROFILE_RETRIEVED_SUCCESSFULLY,
-    })
-    @ApiNotFoundResponse({
-        description: 'Customer profile not found.',
-    })
-    @ApiUnauthorizedResponse({
-        description: 'Missing, invalid, or revoked access token.',
+        description: 'Customer profile retrieved successfully.',
+        type: GetCustomerProfileResponseDto,
     })
     async getMe(
-        @Req() request: FastifyRequest,
-    ): Promise<CustomerApiResponse<Customer>> {
-        const customer = await this.customersService.findByUserId(
-            request.user.userId,
-        );
-
-        if (!customer)
-            throw new NotFoundException('Customer profile not found');
+        @CurrentUser() user: AuthenticatedUser,
+    ): Promise<CustomerApiResponse> {
+        const profile = await this.customersService.getProfile(user.userId);
 
         return {
             success: true,
             message:
                 CUSTOMER_RESPONSE_MESSAGES.CUSTOMER_PROFILE_RETRIEVED_SUCCESSFULLY,
-            data: customer,
+            data: profile,
         };
     }
 
     /**
-     * Updates the authenticated customer's profile.
+     * Creates a customer profile for the authenticated user.
      *
-     * @param request Fastify request containing the authenticated user's ID.
-     * @param dto Profile fields to update.
-     * @returns The updated customer profile.
-     * @throws NotFoundException When the customer profile does not exist.
+     * @param user Authenticated user context extracted from the access token.
+     * @returns The newly created customer profile.
+     */
+    @Post('me')
+    @UseGuards(JwtAuthGuard)
+    @HttpCode(HttpStatus.CREATED)
+    @ApiOperation({
+        summary: 'Create customer profile',
+        description:
+            'Creates a customer profile for the currently authenticated user.',
+    })
+    @ApiCreatedResponse({
+        description: 'Customer profile created successfully.',
+        type: CreateCustomerProfileResponseDto,
+    })
+    @ApiConflictResponse({
+        description: 'Customer profile already exists.',
+    })
+    async createMe(
+        @CurrentUser() user: AuthenticatedUser,
+    ): Promise<CustomerApiResponse> {
+        const profile = await this.customersService.createProfile(user.userId);
+
+        return {
+            success: true,
+            message:
+                CUSTOMER_RESPONSE_MESSAGES.CUSTOMER_PROFILE_CREATED_SUCCESSFULLY,
+            data: profile,
+        };
+    }
+
+    /**
+     * Updates the editable profile information of the authenticated customer.
+     *
+     * Only supplied fields are updated. Customer account status, KYC
+     * information, documents, phone number, and email address are not
+     * modified by this endpoint.
+     *
+     * @param user Authenticated user context extracted from the access token.
+     * @param body Editable customer profile fields.
+     * @returns The updated user profile.
      */
     @Patch('me')
+    @UseGuards(JwtAuthGuard)
+    @HttpCode(HttpStatus.OK)
     @ApiOperation({
-        summary: 'Update my customer profile',
+        summary: 'Update customer profile',
         description:
-            'Updates supported profile fields for the authenticated customer.',
+            'Updates the editable profile information of the currently authenticated customer. Only supplied fields are updated.',
     })
     @ApiOkResponse({
-        description:
-            CUSTOMER_RESPONSE_MESSAGES.CUSTOMER_PROFILE_UPDATED_SUCCESSFULLY,
+        description: 'Customer profile updated successfully.',
+        type: UpdateCustomerProfileResponseDto,
     })
     @ApiBadRequestResponse({
-        description: 'The supplied profile data is invalid.',
+        description: 'At least one editable profile field must be provided.',
     })
     @ApiNotFoundResponse({
         description: 'Customer profile not found.',
     })
-    @ApiUnauthorizedResponse({
-        description: 'Missing, invalid, or revoked access token.',
-    })
     async updateMe(
-        @Req() request: FastifyRequest,
-        @Body() dto: UpdateCustomerProfileDto,
-    ): Promise<CustomerApiResponse<Customer>> {
-        const customer = await this.customersService.updateProfile(
-            request.user.userId,
-            dto,
+        @CurrentUser() user: AuthenticatedUser,
+        @Body() body: UpdateCustomerProfileRequestDto,
+    ): Promise<CustomerApiResponse> {
+        const profile = await this.customersService.updateProfile(
+            user.userId,
+            body,
         );
 
         return {
             success: true,
             message:
                 CUSTOMER_RESPONSE_MESSAGES.CUSTOMER_PROFILE_UPDATED_SUCCESSFULLY,
-            data: customer,
+            data: profile,
         };
     }
 }

@@ -9,7 +9,7 @@ import type {
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
 import { customers } from '@/database/schema';
-import type { Customer, NewCustomer } from '@/database/types';
+import type { Customer } from '@/database/types';
 
 /**
  * Provides database operations for customer profiles.
@@ -57,18 +57,47 @@ export class CustomersRepository {
     }
 
     /**
-     * Creates a new customer profile.
+     * Creates a customer profile for the specified user.
      *
-     * @param data Customer profile data.
+     * @param userId User ID associated with the customer profile.
      * @param db Database connection or transaction to use.
      * @returns The newly created customer profile.
      */
-    async create(
-        data: NewCustomer,
+    async createProfile(
+        userId: string,
         db: DrizzleDbOrTx = this.db,
     ): Promise<Customer> {
-        const [customer] = await db.insert(customers).values(data).returning();
+        const [customer] = await db
+            .insert(customers)
+            .values({
+                userId,
+                accountStatus: 'pending',
+                kycStatus: 'pending',
+                verifiedAt: null,
+            })
+            .returning();
 
         return customer;
+    }
+
+    /**
+     * Finds the complete customer profile by the associated user ID.
+     *
+     * Includes both the user profile information and customer-specific
+     * profile information.
+     *
+     * @param userId User ID associated with the customer profile.
+     * @param db Database connection or transaction to use.
+     * @returns The combined user and customer profile when found,
+     * otherwise undefined.
+     */
+    async findProfileByUserId(userId: string, db: DrizzleDbOrTx = this.db) {
+        return db.query.customers.findFirst({
+            where: eq(customers.userId, userId),
+            with: {
+                user: true,
+                documents: true,
+            },
+        });
     }
 }

@@ -15,4 +15,10 @@ export const CUSTOMER_RESPONSE_MESSAGES = {
      */
     CUSTOMER_PROFILE_UPDATED_SUCCESSFULLY:
         'Customer profile updated successfully',
+
+    /**
+     * Success message returned when a customer profile is created successfully.
+     */
+    CUSTOMER_PROFILE_CREATED_SUCCESSFULLY:
+        'Customer profile created successfully.',
 } as const;

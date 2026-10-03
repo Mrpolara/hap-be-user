@@ -1,16 +1,16 @@
 // src/modules/customers/customers.service.ts
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+    BadRequestException,
+    ConflictException,
+    Injectable,
+    NotFoundException,
+} from '@nestjs/common';
 
-import type { Customer, NewCustomer } from '@/database/types';
+import type { Customer } from '@/database/types';
 import { UsersService } from '@/modules/users/users.service';
 
 import { CustomersRepository } from './customers.repository';
-
-interface UpdateCustomerProfileData {
-    firstName?: string;
-    lastName?: string;
-}
 
 /**
  * Provides business logic for customer profiles.
@@ -46,45 +46,108 @@ export class CustomersService {
     }
 
     /**
-     * Creates a new customer profile.
+     * Retrieves the complete authenticated customer's profile.
      *
-     * @param data Customer profile data.
-     * @returns The newly created customer profile.
+     * Includes both the associated user profile and customer-specific
+     * profile information.
+     *
+     * @param userId Authenticated user ID.
+     * @returns The combined user and customer profile.
+     * @throws NotFoundException When the customer profile does not exist.
      */
-    async createCustomer(data: NewCustomer): Promise<Customer> {
-        return this.customersRepository.create(data);
+    async getProfile(userId: string) {
+        const profile =
+            await this.customersRepository.findProfileByUserId(userId);
+
+        if (!profile) throw new NotFoundException('Customer profile not found');
+
+        return {
+            user: {
+                firstName: profile.user.firstName,
+                lastName: profile.user.lastName,
+                profilePicture: profile.user.profilePicture,
+                phoneNumber: profile.user.phoneNumber,
+                e164PhoneNumber: profile.user.phoneE164,
+                countryCode: profile.user.countryCode,
+                email: profile.user.email,
+                language: profile.user.language,
+            },
+
+            customerProfile: {
+                customerStatus: profile.accountStatus,
+
+                remainingVerification: [],
+                completedVerification: [],
+
+                kyc: {
+                    kycStatus: profile.kycStatus,
+                    documents: profile.documents,
+                },
+            },
+        };
     }
 
     /**
-     * Updates the authenticated customer's profile.
-     *
-     * Profile fields are currently stored on the associated user profile,
-     * so the user service performs the actual profile update.
+     * Creates a customer profile for the authenticated user.
      *
      * @param userId Authenticated user ID.
-     * @param data Customer profile fields to update.
-     * @returns The updated customer profile.
+     * @returns The newly created customer profile.
+     * @throws ConflictException When the user already has a customer profile.
+     */
+    async createProfile(userId: string) {
+        const existingProfile =
+            await this.customersRepository.findProfileByUserId(userId);
+
+        if (existingProfile)
+            throw new ConflictException('Customer profile already exists');
+
+        return this.customersRepository.createProfile(userId);
+    }
+
+    /**
+     * Updates the editable profile fields of the authenticated customer.
+     *
+     * Only common user profile information is updated. Customer account
+     * status, KYC information, documents, phone number, and email address
+     * are managed separately.
+     *
+     * @param userId Authenticated user ID.
+     * @param data Editable profile fields.
+     * @returns The updated user profile.
      * @throws NotFoundException When the customer profile does not exist.
+     * @throws BadRequestException When no profile fields are provided.
      */
     async updateProfile(
         userId: string,
-        data: UpdateCustomerProfileData,
-    ): Promise<Customer> {
+        data: {
+            firstName?: string;
+            lastName?: string;
+            profilePicture?: string;
+            language?: string;
+        },
+    ) {
+        const hasUpdate = Object.values(data).some(
+            (value) => value !== undefined,
+        );
+
+        if (!hasUpdate) {
+            throw new BadRequestException(
+                'At least one profile field must be provided',
+            );
+        }
+
         const customer = await this.customersRepository.findByUserId(userId);
 
         if (!customer) {
             throw new NotFoundException('Customer profile not found');
         }
 
-        await this.usersService.updateProfile(userId, data);
+        const user = await this.usersService.updateProfile(userId, data);
 
-        const updatedCustomer =
-            await this.customersRepository.findByUserId(userId);
-
-        if (!updatedCustomer) {
-            throw new NotFoundException('Customer profile not found');
+        if (!user) {
+            throw new NotFoundException('User not found');
         }
 
-        return updatedCustomer;
+        return user;
     }
 }

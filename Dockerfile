@@ -12,11 +12,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
         gh \
-        openssh-client \
         vim \
         tree \
         lsof \
         curl \
+        procps \
+        openssh-client \
     && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 COPY . .

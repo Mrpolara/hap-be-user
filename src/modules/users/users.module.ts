@@ -4,7 +4,6 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@/database/database.module';
 
-import { UserAuthIdentityRepository } from './user-auth-identity.repository';
 import { UsersRepository } from './users.repository';
 import { UsersService } from './users.service';
 
@@ -16,7 +15,7 @@ import { UsersService } from './users.service';
  */
 @Module({
     imports: [DatabaseModule],
-    providers: [UserAuthIdentityRepository, UsersRepository, UsersService],
+    providers: [UsersRepository, UsersService],
     exports: [UsersService],
 })
 export class UsersModule {}
