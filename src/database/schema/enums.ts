@@ -8,12 +8,17 @@ export const vehicleTypeEnum = pgEnum('vehicle_type', ['moped', 'bike', 'car']);
 
 export const transmissionEnum = pgEnum('transmission', ['manual', 'automatic']);
 
-export const authProviderEnum = pgEnum('auth_provider', [
-    'phone',
-    'google',
-    'apple',
-    'facebook',
-    'microsoft',
+export const customerAccountStatusEnum = pgEnum('customer_account_status', [
+    'pending',
+    'active',
+    'suspended',
+]);
+
+export const customerKycStatusEnum = pgEnum('customer_kyc_status', [
+    'pending',
+    'under_review',
+    'verified',
+    'rejected',
 ]);
 
 export const customerStatusEnum = pgEnum('customer_status', [

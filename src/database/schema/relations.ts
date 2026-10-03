@@ -3,8 +3,8 @@
 import { relations } from 'drizzle-orm';
 
 import { bookings } from './bookings';
-import { customerAddresses } from './customer-addresses';
-import { customerDocuments } from './customer-documents';
+import { customerAddresses } from './customers-addresses';
+import { customerDocuments } from './customers-documents';
 import { customers } from './customers';
 import { masterFeatures } from './master-features';
 import { ownerDocuments } from './owner-documents';
@@ -13,7 +13,6 @@ import { payments } from './payments';
 import { payoutItems } from './payout-items';
 import { payouts } from './payouts';
 import { sessions } from './sessions';
-import { userAuthIdentities } from './user-auth-identities';
 import { users } from './users';
 import { vehicleDocuments } from './vehicle-documents';
 import { vehicleExtrasFeatures } from './vehicle-extras-features';
@@ -23,10 +22,9 @@ import { vehicles } from './vehicles';
 /**
  * users
  *
- * 1 : 1  -> customer
- * 1 : 1  -> owner
- * 1 : N  -> auth identities
- * 1 : N  -> sessions
+ * 1 : 0..1 -> customer
+ * 1 : 0..1 -> owner
+ * 1 : N    -> sessions
  */
 export const usersRelations = relations(users, ({ one, many }) => ({
     customer: one(customers, {
@@ -39,18 +37,16 @@ export const usersRelations = relations(users, ({ one, many }) => ({
         references: [owners.userId],
     }),
 
-    authIdentities: many(userAuthIdentities),
-
     sessions: many(sessions),
 }));
 
 /**
  * customers
  *
- * N : 1  -> user
- * 1 : N  -> documents
- * 1 : N  -> addresses
- * 1 : N  -> bookings
+ * 1 : 1 -> user
+ * 1 : N -> documents
+ * 1 : N -> addresses
+ * 1 : N -> bookings
  */
 export const customersRelations = relations(customers, ({ one, many }) => ({
     user: one(users, {
@@ -96,21 +92,6 @@ export const customerAddressesRelations = relations(
 );
 
 /**
- * user_auth_identities
- *
- * N : 1 -> user
- */
-export const userAuthIdentitiesRelations = relations(
-    userAuthIdentities,
-    ({ one }) => ({
-        user: one(users, {
-            fields: [userAuthIdentities.userId],
-            references: [users.id],
-        }),
-    }),
-);
-
-/**
  * sessions
  *
  * N : 1 -> user
@@ -125,7 +106,7 @@ export const sessionsRelations = relations(sessions, ({ one }) => ({
 /**
  * owners
  *
- * N : 1 -> user
+ * 1 : 1 -> user
  * 1 : N -> documents
  * 1 : N -> vehicles
  * 1 : N -> payouts

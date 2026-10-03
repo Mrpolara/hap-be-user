@@ -1,9 +1,8 @@
 // src/database/types/enums.ts
 
 import type {
-    authProviderEnum,
     bookingStatusEnum,
-    customerStatusEnum,
+    customerAccountStatusEnum,
     documentStatusEnum,
     documentTypeEnum,
     fuelTypeEnum,
@@ -14,14 +13,13 @@ import type {
     transmissionEnum,
     vehicleStatusEnum,
     vehicleTypeEnum,
-    verificationStatusEnum,
+    customerKycStatusEnum,
 } from '@/database/schema/enums';
-
-export type AuthProvider = (typeof authProviderEnum.enumValues)[number];
 
 export type BookingStatus = (typeof bookingStatusEnum.enumValues)[number];
 
-export type CustomerStatus = (typeof customerStatusEnum.enumValues)[number];
+export type CustomerStatus =
+    (typeof customerAccountStatusEnum.enumValues)[number];
 
 export type DocumentStatus = (typeof documentStatusEnum.enumValues)[number];
 
@@ -44,4 +42,4 @@ export type VehicleStatus = (typeof vehicleStatusEnum.enumValues)[number];
 export type VehicleType = (typeof vehicleTypeEnum.enumValues)[number];
 
 export type VerificationStatus =
-    (typeof verificationStatusEnum.enumValues)[number];
+    (typeof customerKycStatusEnum.enumValues)[number];

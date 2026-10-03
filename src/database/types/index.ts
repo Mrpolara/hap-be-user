@@ -2,9 +2,8 @@
 
 export * from './enums';
 export * from './users';
-export * from './user-auth-identities';
-export * from './customer-addresses';
-export * from './customer-documents';
+export * from './customers-addresses';
+export * from './customers-documents';
 export * from './customers';
 export * from './master-features';
 export * from './owner-documents';

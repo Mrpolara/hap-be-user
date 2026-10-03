@@ -1,9 +1,10 @@
+// src/database/schema/index.ts
+
 export * from './enums';
 export * from './users';
-export * from './user-auth-identities';
 export * from './customers';
-export * from './customer-addresses';
-export * from './customer-documents';
+export * from './customers-addresses';
+export * from './customers-documents';
 export * from './owner-documents';
 export * from './owners';
 export * from './master-features';
@@ -16,3 +17,4 @@ export * from './payments';
 export * from './payout-items';
 export * from './payouts';
 export * from './sessions';
+export * from './relations';

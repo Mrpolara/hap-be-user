@@ -8,7 +8,7 @@ import {
     uuid,
 } from 'drizzle-orm/pg-core';
 
-import { customerStatusEnum, verificationStatusEnum } from './enums';
+import { customerAccountStatusEnum, customerKycStatusEnum } from './enums';
 
 import { users } from './users';
 
@@ -23,9 +23,11 @@ export const customers = pgTable(
                 onDelete: 'cascade',
             }),
 
-        status: customerStatusEnum('status').default('pending').notNull(),
+        accountStatus: customerAccountStatusEnum('account_status')
+            .default('pending')
+            .notNull(),
 
-        verificationStatus: verificationStatusEnum('verification_status')
+        kycStatus: customerKycStatusEnum('kyc_status')
             .default('pending')
             .notNull(),
 
@@ -48,6 +50,6 @@ export const customers = pgTable(
     (table) => [
         uniqueIndex('customers_user_id_idx').on(table.userId),
 
-        index('customers_status_idx').on(table.status),
+        index('customers_status_idx').on(table.accountStatus),
     ],
 );

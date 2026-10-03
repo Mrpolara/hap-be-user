@@ -13,17 +13,11 @@ export const databaseProviders = [
         provide: PG_POOL,
         inject: [databaseConfig.KEY],
         useFactory: (config: ConfigType<typeof databaseConfig>): Pool =>
-            new Pool({
-                connectionString: config.url,
-            }),
+            new Pool({ connectionString: config.url }),
     },
     {
         provide: DRIZZLE_DB,
         inject: [PG_POOL],
-        useFactory: (pool: Pool) =>
-            drizzle({
-                client: pool,
-                schema,
-            }),
+        useFactory: (pool: Pool) => drizzle({ client: pool, schema }),
     },
 ];
