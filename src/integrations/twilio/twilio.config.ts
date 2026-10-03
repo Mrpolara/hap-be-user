@@ -35,5 +35,17 @@ export const twilioConfig = registerAs('twilio', () => ({
      * Kept in configuration for compatibility with integrations that
      * may require account-token authentication.
      */
-    authToken: process.env.TWILIO_AUTH_TOKEN,
+    // authToken: process.env.TWILIO_AUTH_TOKEN,
+
+    /**
+     * Node environement ("development", "production")
+     */
+    nodeEnv: process.env.NODE_ENV,
+
+    /**
+     * Development otp
+     *
+     * This is static otp for testing purposes only during development
+     */
+    devOtp: process.env.DEV_OTP,
 }));

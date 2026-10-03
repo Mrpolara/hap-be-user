@@ -49,6 +49,12 @@ export class TwilioService {
         if (!this.config.verifyServiceSid)
             throw new Error('Twilio environment variable not found');
 
+        if (this.config.nodeEnv === 'development')
+            return {
+                sid: '',
+                status: '',
+            };
+
         try {
             const verification = await this.client.verify.v2
                 .services(this.config.verifyServiceSid)
@@ -96,6 +102,12 @@ export class TwilioService {
     ): Promise<TwilioVerificationResult> {
         if (!this.config.verifyServiceSid)
             throw new Error('Twilio environment variable not found');
+
+        if (
+            this.config.nodeEnv === 'development' &&
+            code === this.config.devOtp
+        )
+            return { sid: '', status: 'approved' };
 
         try {
             const verification = await this.client.verify.v2
