@@ -1,89 +1,11 @@
 // src/modules/customers/dto/customers-profile.dto.ts
 
 import { ApiProperty } from '@nestjs/swagger';
+import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
 
-export class CustomerUserProfileDto {
-    /**
-     * User's first name.
-     */
-    @ApiProperty({
-        description: "User's first name.",
-        example: 'Dhruv',
-        nullable: true,
-    })
-    firstName: string | null;
-
-    /**
-     * User's last name.
-     */
-    @ApiProperty({
-        description: "User's last name.",
-        example: 'Polara',
-        nullable: true,
-    })
-    lastName: string | null;
-
-    /**
-     * URL of the user's profile picture.
-     */
-    @ApiProperty({
-        description: "URL of the user's profile picture.",
-        example: 'https://example.com/profile-picture.jpg',
-        nullable: true,
-    })
-    profilePicture: string | null;
-
-    /**
-     * Phone number without the country calling code.
-     */
-    @ApiProperty({
-        description: 'Phone number without the country calling code.',
-        example: '9876543210',
-        nullable: true,
-    })
-    phoneNumber: string | null;
-
-    /**
-     * Phone number in E.164 format.
-     */
-    @ApiProperty({
-        description: 'Phone number in E.164 format.',
-        example: '+919876543210',
-        nullable: true,
-    })
-    e164PhoneNumber: string | null;
-
-    /**
-     * Country calling code.
-     */
-    @ApiProperty({
-        description: 'Country calling code.',
-        example: '+91',
-        nullable: true,
-    })
-    countryCode: string | null;
-
-    /**
-     * User's email address.
-     */
-    @ApiProperty({
-        description: "User's email address.",
-        example: 'dhruv@example.com',
-        nullable: true,
-    })
-    email: string | null;
-
-    /**
-     * User's preferred language.
-     */
-    @ApiProperty({
-        description: "User's preferred language.",
-        example: 'eng',
-        nullable: true,
-    })
-    language: string | null;
-}
-
+/**
+ * Represents the KYC information associated with a customer.
+ */
 export class CustomerKycDto {
     /**
      * Current KYC verification status.
@@ -95,52 +17,103 @@ export class CustomerKycDto {
     kycStatus: string;
 
     /**
-     * Customer KYC documents.
+     * KYC documents associated with the customer.
      */
     @ApiProperty({
-        description: 'Customer KYC documents.',
+        description: 'KYC documents associated with the customer.',
+        type: Array,
         isArray: true,
-        type: Object,
     })
     documents: object[];
 }
 
-export class CustomerProfileDto {
+/**
+ * Represents the verification status of an authenticated customer.
+ *
+ * Contains the current verification state of the customer's
+ * email address, phone number, and KYC.
+ */
+export class CustomerVerificationDto {
     /**
-     * Common user information shared across customer and owner roles.
+     * Current email verification status.
      */
     @ApiProperty({
-        description: 'Common user information.',
-        type: () => CustomerUserProfileDto,
+        description: 'Current email verification status.',
+        example: 'verified',
     })
-    user: CustomerUserProfileDto;
+    isEmail: boolean;
+
+    /**
+     * Current phone number verification status.
+     */
+    @ApiProperty({
+        description: 'Current phone number verification status.',
+        example: 'verified',
+    })
+    isPhone: boolean;
+
+    /**
+     * Current KYC verification information.
+     */
+    @ApiProperty({
+        description: 'Current KYC verification information.',
+        type: CustomerKycDto,
+    })
+    kyc: CustomerKycDto;
+}
+
+/**
+ * Represents the authenticated customer's profile.
+ *
+ * Contains customer-specific information that belongs to the customer
+ * entity rather than the common HAP user entity.
+ */
+export class CustomerUserProfileDto {
+    /**
+     * Current customer account status.
+     */
+    @ApiProperty({
+        description: 'Current customer account status.',
+        example: 'pending',
+    })
+    customerStatus: string;
+
+    /**
+     * Customer verification information.
+     */
+    @ApiProperty({
+        description:
+            'Verification status of the authenticated customer, including email, phone number, and KYC.',
+        type: CustomerVerificationDto,
+    })
+    verification: CustomerVerificationDto;
+}
+
+/**
+ * Represents the complete authenticated customer profile.
+ *
+ * Combines the public HAP user information with the customer-specific
+ * profile information.
+ */
+export class CustomerProfileDto {
+    /**
+     * Public authenticated user information.
+     *
+     * Internal user identifiers are intentionally not exposed
+     * to the frontend.
+     */
+    @ApiProperty({
+        description: 'Public authenticated user information.',
+        type: AuthUserResponseDto,
+    })
+    user: AuthUserResponseDto;
 
     /**
      * Customer-specific profile information.
      */
     @ApiProperty({
         description: 'Customer-specific profile information.',
-        type: () => CustomerKycDto,
+        type: CustomerUserProfileDto,
     })
-    customerProfile: {
-        /**
-         * Indicates whether the customer is fully verified.
-         */
-        customerStatus: string;
-
-        /**
-         * Verification requirements that are still incomplete.
-         */
-        remainingVerification: string[];
-
-        /**
-         * Verification requirements that are already complete.
-         */
-        completedVerification: string[];
-
-        /**
-         * Customer KYC information.
-         */
-        kyc: CustomerKycDto;
-    };
+    customerProfile: CustomerUserProfileDto;
 }

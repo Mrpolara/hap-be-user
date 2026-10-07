@@ -49,7 +49,7 @@ export class TwilioService {
         if (!this.config.verifyServiceSid)
             throw new Error('Twilio environment variable not found');
 
-        if (this.config.nodeEnv === 'development')
+        if (this.config.twilioEnv === 'development')
             return {
                 sid: '',
                 status: '',
@@ -104,8 +104,8 @@ export class TwilioService {
             throw new Error('Twilio environment variable not found');
 
         if (
-            this.config.nodeEnv === 'development' &&
-            code === this.config.devOtp
+            this.config.twilioEnv === 'development' &&
+            code === this.config.twilioDevOtp
         )
             return { sid: '', status: 'approved' };
 
@@ -138,6 +138,17 @@ export class TwilioService {
             )
                 throw new HttpException(
                     'Too many OTP verification attempts. Please try again later.',
+                    HttpStatus.TOO_MANY_REQUESTS,
+                );
+
+            if (
+                typeof error === 'object' &&
+                error !== null &&
+                'status' in error &&
+                error.status === 429
+            )
+                throw new HttpException(
+                    'Too many OTP verification requests. Please try again later.',
                     HttpStatus.TOO_MANY_REQUESTS,
                 );
 

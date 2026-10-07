@@ -40,12 +40,12 @@ export const twilioConfig = registerAs('twilio', () => ({
     /**
      * Node environement ("development", "production")
      */
-    nodeEnv: process.env.NODE_ENV,
+    twilioEnv: process.env.TWILIO_ENV,
 
     /**
      * Development otp
      *
      * This is static otp for testing purposes only during development
      */
-    devOtp: process.env.DEV_OTP,
+    twilioDevOtp: process.env.TWILIO_DEV_OTP,
 }));

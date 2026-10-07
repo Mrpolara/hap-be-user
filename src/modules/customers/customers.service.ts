@@ -7,10 +7,12 @@ import {
     NotFoundException,
 } from '@nestjs/common';
 
-import type { Customer } from '@/database/types';
 import { UsersService } from '@/modules/users/users.service';
 
 import { CustomersRepository } from './customers.repository';
+
+import type { Customer } from '@/database/types';
+import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
 
 /**
  * Provides business logic for customer profiles.
@@ -52,12 +54,15 @@ export class CustomersService {
      * profile information.
      *
      * @param userId Authenticated user ID.
+     * @param db Database connection or transaction to use.
      * @returns The combined user and customer profile.
      * @throws NotFoundException When the customer profile does not exist.
      */
-    async getProfile(userId: string) {
-        const profile =
-            await this.customersRepository.findProfileByUserId(userId);
+    async getProfile(userId: string, db?: DrizzleDbOrTx) {
+        const profile = await this.customersRepository.findProfileByUserId(
+            userId,
+            db,
+        );
 
         if (!profile) throw new NotFoundException('Customer profile not found');
 
@@ -67,7 +72,6 @@ export class CustomersService {
                 lastName: profile.user.lastName,
                 profilePicture: profile.user.profilePicture,
                 phoneNumber: profile.user.phoneNumber,
-                e164PhoneNumber: profile.user.phoneE164,
                 countryCode: profile.user.countryCode,
                 email: profile.user.email,
                 language: profile.user.language,
@@ -75,13 +79,13 @@ export class CustomersService {
 
             customerProfile: {
                 customerStatus: profile.accountStatus,
-
-                remainingVerification: [],
-                completedVerification: [],
-
-                kyc: {
-                    kycStatus: profile.kycStatus,
-                    documents: profile.documents,
+                verification: {
+                    isEmail: !!profile.user.email,
+                    isPhone: !!profile.user.phoneE164,
+                    kyc: {
+                        kycStatus: profile.kycStatus,
+                        documents: profile.documents,
+                    },
                 },
             },
         };
@@ -149,5 +153,22 @@ export class CustomersService {
         }
 
         return user;
+    }
+
+    /**
+     * Finds the customer profile for a user or creates one when it does not exist.
+     *
+     * This operation is intended for authenticated customer provisioning and
+     * can participate in the same transaction as user and session creation.
+     *
+     * @param userId Authenticated user ID.
+     * @param db Database connection or transaction to use.
+     * @returns The existing or newly created customer profile.
+     */
+    async findOrCreateProfile(
+        userId: string,
+        db?: DrizzleDbOrTx,
+    ): Promise<Customer> {
+        return this.customersRepository.findOrCreateProfile(userId, db);
     }
 }

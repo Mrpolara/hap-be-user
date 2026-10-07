@@ -11,14 +11,72 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 export class AuthUserResponseDto {
     /**
-     * Internal HAP user identifier.
+     * User's first name.
      */
     @ApiProperty({
-        description: 'Unique identifier of the authenticated HAP user.',
-        example: '550e8400-e29b-41d4-a716-446655440000',
+        description: "Authenticated user's first name.",
+        example: 'Dhruv',
+        nullable: true,
     })
-    id: string;
+    firstName: string | null;
 
-    // Add the remaining publicly exposed User fields
-    // from your actual User type here.
+    /**
+     * User's last name.
+     */
+    @ApiProperty({
+        description: "Authenticated user's last name.",
+        example: 'Polara',
+        nullable: true,
+    })
+    lastName: string | null;
+
+    /**
+     * User's profile picture URL.
+     */
+    @ApiProperty({
+        description: "Authenticated user's profile picture URL.",
+        example: 'https://example.com/profile.jpg',
+        nullable: true,
+    })
+    profilePicture: string | null;
+
+    /**
+     * User's preferred application language.
+     */
+    @ApiProperty({
+        description: "Authenticated user's preferred application language.",
+        example: 'eng',
+        nullable: true,
+    })
+    language: string | null;
+
+    /**
+     * International dialing country code.
+     */
+    @ApiProperty({
+        description: "Authenticated user's international dialing country code.",
+        example: '+91',
+        nullable: true,
+    })
+    countryCode: string | null;
+
+    /**
+     * User's mobile phone number without the country code.
+     */
+    @ApiProperty({
+        description: "Authenticated user's mobile phone number.",
+        example: '9876543210',
+        nullable: true,
+    })
+    phoneNumber: string | null;
+
+    /**
+     * User's email address.
+     */
+    @ApiProperty({
+        description: "Authenticated user's email address.",
+        example: 'dhruv@example.com',
+        nullable: true,
+    })
+    email: string | null;
 }

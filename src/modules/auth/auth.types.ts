@@ -3,6 +3,8 @@
 import type { ApiResponse } from '@/common/types';
 import type { User } from '@/database/types';
 import type { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
+import { AuthUserResponseDto } from './dto/auth-user.dto';
+import { CustomerUserProfileDto } from '@/modules/customers/dto/customers-profile.dto';
 
 /**
  * JWT payload used for access tokens.
@@ -72,18 +74,30 @@ export interface AuthenticateResult {
 /**
  * Result returned after successful OTP verification.
  *
- * This currently has the same structure as AuthenticateResult,
- * but remains a separate type to keep the authentication flows
- * independently extensible.
+ * Contains the public authenticated user information, customer profile,
+ * and authentication tokens returned to the client.
  */
 export interface OtpVerificationResult {
-    /** Authenticated HAP user. */
-    user: User;
+    /**
+     * Authenticated HAP user.
+     *
+     * Contains only publicly exposed user information.
+     */
+    user: AuthUserResponseDto;
 
-    /** JWT access token. */
+    /**
+     * Authenticated customer's profile.
+     */
+    customer: CustomerUserProfileDto;
+
+    /**
+     * JWT access token used to authenticate API requests.
+     */
     accessToken: string;
 
-    /** JWT refresh token. */
+    /**
+     * JWT refresh token used to obtain a new access token.
+     */
     refreshToken: string;
 }
 

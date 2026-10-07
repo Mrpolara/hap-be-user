@@ -2,6 +2,7 @@
 
 import {
     BadRequestException,
+    Inject,
     Injectable,
     UnauthorizedException,
 } from '@nestjs/common';
@@ -11,9 +12,16 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import { FirebaseService } from '@/integrations/firebase/firebase.service';
 import { TwilioService } from '@/integrations/twilio/twilio.service';
 import { UsersService } from '@/modules/users/users.service';
+import { CustomersService } from '@/modules/customers/customers.service';
 
 import { SessionRepository } from './session.repository';
 import { TokenService } from './token.service';
+
+import { DRIZZLE_DB } from '@/database/database.constants';
+import type {
+    DrizzleDb,
+    DrizzleDbOrTx,
+} from '@/database/database-drizzle.types';
 
 import type {
     AuthenticateResult,
@@ -35,9 +43,12 @@ import type {
 @Injectable()
 export class AuthService {
     constructor(
+        @Inject(DRIZZLE_DB)
+        private readonly db: DrizzleDb,
         private readonly firebaseService: FirebaseService,
         private readonly twilioService: TwilioService,
         private readonly usersService: UsersService,
+        private readonly customersService: CustomersService,
         private readonly sessionRepository: SessionRepository,
         private readonly tokenService: TokenService,
     ) {}
@@ -65,7 +76,6 @@ export class AuthService {
      * @returns Normalized phone number details.
      * @throws BadRequestException When the phone number is invalid.
      */
-
     private normalizePhone(
         countryCode: string,
         phoneNumber: string,
@@ -78,9 +88,8 @@ export class AuthService {
             `${countryCode}${phoneNumber.trim()}`,
         );
 
-        if (!parsed || !parsed.isValid()) {
+        if (!parsed || !parsed.isValid())
             throw new BadRequestException('Invalid phone number');
-        }
 
         return {
             countryCode: parsed.countryCallingCode,
@@ -90,15 +99,22 @@ export class AuthService {
     }
 
     /**
-     * Creates an authenticated session and generates its token pair.
+     * Creates an authenticated session for a user.
      *
-     * @param userId Internal HAP user ID.
-     * @returns Authenticated user information and token pair.
-     * @throws UnauthorizedException When the user cannot be found.
+     * Generates an access and refresh token pair, hashes the refresh token,
+     * and persists the session.
+     *
+     * When a transaction client is provided, the session is created within
+     * that transaction.
+     *
+     * @param userId User ID for the authenticated session.
+     * @param db Database client or transaction client.
+     * @returns The session ID and generated token pair.
      */
     private async createAuthenticatedSession(
         userId: string,
-    ): Promise<AuthenticateResult | OtpVerificationResult> {
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<TokenPair & { sessionId: string }> {
         const sessionId = randomUUID();
 
         const tokenPair: TokenPair = await this.tokenService.generateTokenPair(
@@ -106,37 +122,36 @@ export class AuthService {
             sessionId,
         );
 
-        const refreshTokenHash = this.hashToken(tokenPair.refreshToken);
+        const refreshTokenHash = createHash('sha256')
+            .update(tokenPair.refreshToken)
+            .digest('hex');
 
-        // 30 days
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        const expiresAt = new Date();
+        expiresAt.setDate(expiresAt.getDate() + 30);
 
-        await this.sessionRepository.createSession({
-            id: sessionId,
-            userId,
-            refreshTokenHash,
-            expiresAt,
-        });
-
-        const user = await this.usersService.findById(userId);
-
-        if (!user) {
-            throw new UnauthorizedException('User not found');
-        }
+        await this.sessionRepository.createSession(
+            {
+                id: sessionId,
+                userId,
+                refreshTokenHash,
+                expiresAt,
+            },
+            db,
+        );
 
         return {
-            user,
+            sessionId: sessionId,
             accessToken: tokenPair.accessToken,
             refreshToken: tokenPair.refreshToken,
         };
     }
-
     /**
      * Revokes the currently authenticated session.
      *
      * @param sessionId Session ID to revoke.
      */
     async logout(sessionId: string): Promise<void> {
+        console.log('sessionId ----->', sessionId);
         await this.sessionRepository.revokeSession(sessionId);
     }
 
@@ -168,13 +183,17 @@ export class AuthService {
     }
 
     /**
-     * Verifies a phone OTP and creates an authenticated session.
+     * Verifies a customer's OTP and establishes an authenticated session.
      *
-     * @param countryCode International country calling code.
-     * @param phoneNumber National phone number.
-     * @param code OTP verification code.
-     * @returns Authenticated user information and token pair.
-     * @throws BadRequestException When the phone number is invalid.
+     * After successful OTP verification, the user and customer profile are
+     * created when they do not already exist. User creation, customer profile
+     * creation, and session creation are performed within a single database
+     * transaction.
+     *
+     * @param countryCode International dialing country code.
+     * @param phoneNumber Mobile number without the country code.
+     * @param code One-time password received by the customer.
+     * @returns The authenticated user, customer profile, and session tokens.
      * @throws UnauthorizedException When the OTP is invalid or expired.
      */
     async verifyOtp(
@@ -192,9 +211,42 @@ export class AuthService {
         if (verification.status !== 'approved')
             throw new UnauthorizedException('Invalid or expired OTP');
 
-        const user = await this.usersService.findOrCreateByPhone(phone);
+        return this.db.transaction(async (tx) => {
+            const user = await this.usersService.findOrCreateByPhone(phone, tx);
 
-        return this.createAuthenticatedSession(user.id);
+            const customer = await this.customersService.findOrCreateProfile(
+                user.id,
+                tx,
+            );
+
+            const { accessToken, refreshToken } =
+                await this.createAuthenticatedSession(user.id, tx);
+
+            return {
+                user: {
+                    firstName: user.firstName,
+                    lastName: user.lastName,
+                    profilePicture: user.profilePicture,
+                    language: user.language,
+                    countryCode: user.countryCode,
+                    phoneNumber: user.phoneNumber,
+                    email: user.email,
+                },
+                customer: {
+                    customerStatus: customer.accountStatus,
+                    verification: {
+                        isPhone: user?.phoneE164 ? true : false,
+                        isEmail: user?.email ? true : false,
+                        kyc: {
+                            kycStatus: customer.kycStatus,
+                            documents: [],
+                        },
+                    },
+                },
+                accessToken,
+                refreshToken,
+            };
+        });
     }
 
     /**
@@ -224,7 +276,13 @@ export class AuthService {
                 'Please first registered with us via phone number',
             );
 
-        return this.createAuthenticatedSession(user.id);
+        const newSession = await this.createAuthenticatedSession(user.id);
+
+        return {
+            user,
+            accessToken: newSession.accessToken,
+            refreshToken: newSession.refreshToken,
+        };
     }
 
     /**

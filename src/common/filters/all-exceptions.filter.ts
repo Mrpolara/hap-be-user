@@ -71,7 +71,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
             ? getExceptionMessage(exception)
             : 'Internal server error';
 
-        // ✅ CHANGE: log every unexpected server-side error
         if (
             !isHttpException ||
             statusCode >= HttpStatus.INTERNAL_SERVER_ERROR

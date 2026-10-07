@@ -2,9 +2,10 @@
 
 import { Injectable } from '@nestjs/common';
 
-import type { User } from '@/database/types';
-
 import { UsersRepository } from './users.repository';
+
+import type { User } from '@/database/types';
+import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
 
 /**
  * Represents the phone information used to find or create a user.
@@ -51,8 +52,11 @@ export class UsersService {
      * @param userId Unique user identifier.
      * @returns The matching user, if found.
      */
-    async findById(userId: string): Promise<User | undefined> {
-        return this.usersRepository.findById(userId);
+    async findById(
+        userId: string,
+        db?: DrizzleDbOrTx,
+    ): Promise<User | undefined> {
+        return this.usersRepository.findById(userId, db);
     }
 
     /**
@@ -74,22 +78,18 @@ export class UsersService {
     /**
      * Finds an existing user by phone number or creates a new user.
      *
+     * The operation can execute inside a database transaction so user
+     * provisioning remains atomic with related profile creation.
+     *
      * @param phone Normalized phone information.
+     * @param db Database connection or transaction to use.
      * @returns The existing or newly created user.
      */
-    async findOrCreateByPhone(phone: PhoneIdentity): Promise<User> {
-        const existingUser = await this.usersRepository.findByPhoneE164(
-            phone.phoneE164,
-        );
-
-        if (existingUser) return existingUser;
-
-        return this.usersRepository.createUser({
-            language: null,
-            countryCode: phone.countryCode,
-            phoneNumber: phone.phoneNumber,
-            phoneE164: phone.phoneE164,
-        });
+    async findOrCreateByPhone(
+        phone: PhoneIdentity,
+        db?: DrizzleDbOrTx,
+    ): Promise<User> {
+        return this.usersRepository.findOrCreateByPhone(phone, db);
     }
 
     /**

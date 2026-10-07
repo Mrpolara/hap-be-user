@@ -3,9 +3,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
+import { CustomerUserProfileDto } from '@/modules/customers/dto/customers-profile.dto';
 
 /**
- * Authentication data returned after successful OTP verification.
+ * Response data returned after successful OTP verification.
  */
 export class VerifyOtpResponseDataDto {
     /**
@@ -13,63 +14,67 @@ export class VerifyOtpResponseDataDto {
      */
     @ApiProperty({
         description: 'Authenticated HAP user.',
-        type: () => AuthUserResponseDto,
+        type: AuthUserResponseDto,
     })
     user: AuthUserResponseDto;
 
     /**
-     * Short-lived JWT access token.
+     * Authenticated customer profile.
      */
     @ApiProperty({
-        description:
-            'JWT access token used to authenticate protected API requests.',
+        description: 'Authenticated customer profile.',
+        type: CustomerUserProfileDto,
+    })
+    customer: CustomerUserProfileDto;
+
+    /**
+     * JWT access token used to authenticate API requests.
+     */
+    @ApiProperty({
+        description: 'JWT access token used to authenticate API requests.',
         example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
     })
     accessToken: string;
 
     /**
-     * Long-lived JWT refresh token used to obtain new access tokens.
+     * JWT refresh token used to obtain a new access token.
      */
     @ApiProperty({
-        description:
-            'JWT refresh token used to obtain a new access token when the current access token expires.',
+        description: 'JWT refresh token used to obtain a new access token.',
         example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
     })
     refreshToken: string;
 }
 
 /**
- * Response returned after successful OTP verification.
- *
- * A successful verification creates an authenticated HAP session
- * and returns the corresponding access and refresh tokens.
+ * Standard API response returned after successful OTP verification.
  */
 export class VerifyOtpResponseDto {
     /**
-     * Indicates whether OTP verification was successful.
+     * Indicates whether the OTP verification succeeded.
      */
     @ApiProperty({
-        description: 'Indicates whether the OTP verification was successful.',
+        description: 'Indicates whether the OTP verification succeeded.',
         example: true,
     })
     success: boolean;
 
     /**
-     * Human-readable result message.
+     * Human-readable response message.
      */
     @ApiProperty({
-        description: 'Success message describing the verification result.',
-        example: 'OTP verified successfully',
+        description: 'Human-readable response message.',
+        example: 'OTP verified successfully.',
     })
     message: string;
 
     /**
-     * Authentication data created after successful OTP verification.
+     * Authenticated user, customer profile, and authentication tokens.
      */
     @ApiProperty({
         description:
-            'Authenticated user information and newly issued authentication tokens.',
-        type: () => VerifyOtpResponseDataDto,
+            'Authenticated user, customer profile, and authentication tokens.',
+        type: VerifyOtpResponseDataDto,
     })
     data: VerifyOtpResponseDataDto;
 }

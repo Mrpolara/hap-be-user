@@ -30,7 +30,7 @@ import { UpdateCustomerProfileResponseDto } from './dto/response/update-customer
 import { CustomersService } from './customers.service';
 import { CUSTOMER_RESPONSE_MESSAGES } from './response-messages.constants';
 import { CreateCustomerProfileResponseDto } from './dto/response/create-customer-profile.response.dto';
-import type { AuthenticatedUser } from '../auth/auth.types';
+import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import type { CustomerApiResponse } from './customers.types';
 
 @ApiTags('Customers')

@@ -8,6 +8,7 @@ import { DatabaseModule } from '@/database/database.module';
 import { FirebaseModule } from '@/integrations/firebase/firebase.module';
 import { TwilioModule } from '@/integrations/twilio/twilio.module';
 import { UsersModule } from '@/modules/users/users.module';
+import { CustomersModule } from '@/modules/customers/customers.module';
 
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -32,6 +33,7 @@ import { TokenService } from './token.service';
         FirebaseModule,
         TwilioModule,
         UsersModule,
+        CustomersModule,
         JwtModule.register({}),
         PassportModule.register({ defaultStrategy: 'jwt' }),
     ],

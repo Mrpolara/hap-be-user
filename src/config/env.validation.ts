@@ -13,7 +13,7 @@ export const envSchema = z.object({
         .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
         .default('info'),
 
-    // ? INFO: CONNECTION URL CREDENTIAL
+    // ? INFO: DATABASE CONFIG
     DATABASE_URL: z.string().min(1),
 
     // ? INFO: TOKEN CONFIG
@@ -36,6 +36,8 @@ export const envSchema = z.object({
     TWILIO_VERIFY_SERVICE_SID: z.string().min(1),
     TWILIO_API_KEY: z.string().min(1),
     TWILIO_API_SECRET: z.string().min(1),
+    TWILIO_ENV: z.string().min(1),
+    TWILIO_DEV_OTP: z.string().optional(),
     // TWILIO_AUTH_TOKEN: z.string().min(1),
 
     // ? INFO: META CONFIG
