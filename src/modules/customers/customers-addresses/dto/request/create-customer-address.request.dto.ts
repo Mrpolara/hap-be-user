@@ -1,4 +1,4 @@
-// src/modules/customers/customers-addresses/dto/create-customer-address.dto.ts
+// src/modules/customers/customers-addresses/dto/request/create-customer-address.request.dto.ts
 
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
@@ -9,13 +9,7 @@ import {
     MaxLength,
 } from 'class-validator';
 
-/**
- * Data required to create a customer address.
- *
- * An address belongs to the authenticated customer's profile.
- * The customer ID is resolved internally from the authenticated user.
- */
-export class CreateCustomerAddressDto {
+export class CreateCustomerAddressRequestDto {
     /**
      * Primary address line.
      */
@@ -30,8 +24,7 @@ export class CreateCustomerAddressDto {
     addressLine1: string;
 
     /**
-     * Optional secondary address information such as apartment,
-     * building, floor, or landmark.
+     * Secondary address information such as apartment, building, floor, or landmark.
      */
     @ApiPropertyOptional({
         description:
@@ -58,7 +51,7 @@ export class CreateCustomerAddressDto {
     city: string;
 
     /**
-     * State or administrative region where the address is located.
+     * State or administrative region.
      */
     @ApiProperty({
         description: 'State or administrative region.',
@@ -71,7 +64,7 @@ export class CreateCustomerAddressDto {
     state: string;
 
     /**
-     * Postal or ZIP code for the address.
+     * Postal or ZIP code.
      */
     @ApiProperty({
         description: 'Postal or ZIP code.',
@@ -85,13 +78,11 @@ export class CreateCustomerAddressDto {
 
     /**
      * Country where the address is located.
-     *
-     * The service/database can provide the default when this value
-     * is omitted, depending on the configured schema behavior.
      */
     @ApiPropertyOptional({
         description: 'Country where the address is located.',
         example: 'India',
+        default: 'India',
         maxLength: 100,
     })
     @IsOptional()
@@ -100,11 +91,11 @@ export class CreateCustomerAddressDto {
     country?: string;
 
     /**
-     * Determines whether this address should be marked as the
-     * customer's default address.
+     * Indicates whether this address should be the customer's default address.
      */
     @ApiPropertyOptional({
-        description: 'Whether this address should be the default address.',
+        description:
+            "Whether this address should be the customer's default address.",
         example: true,
         default: false,
     })

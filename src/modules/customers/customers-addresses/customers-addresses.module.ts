@@ -4,7 +4,7 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@/database/database.module';
 
-import { CustomersRepository } from '../customers.repository';
+import { CustomersRepository } from '@/modules/customers/customers.repository';
 
 import { CustomersAddressesController } from './customers-addresses.controller';
 import { CustomersAddressesRepository } from './customers-addresses.repository';

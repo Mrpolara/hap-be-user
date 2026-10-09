@@ -1,22 +1,31 @@
 // src/modules/customers/customers-addresses/customers-addresses.controller.ts
 
 import {
+    Body,
+    Controller,
+    Get,
+    HttpCode,
+    HttpStatus,
+    Post,
+} from '@nestjs/common';
+import {
     ApiBadRequestResponse,
     ApiBearerAuth,
+    ApiCreatedResponse,
     ApiOkResponse,
     ApiOperation,
     ApiTags,
     ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 
-import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
+import type { User } from '@/database/types';
+import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 
 import { CustomersAddressesService } from './customers-addresses.service';
-import { CreateCustomerAddressDto } from './dto/create-customer-address.dto';
+import { CreateCustomerAddressRequestDto } from './dto/request/create-customer-address.request.dto';
+import { CreateCustomerAddressResponseDto } from './dto/response/create-customer-address.response.dto';
+import { GetCustomerAddressesResponseDto } from './dto/response/get-customer-addresses.response.dto';
 import { CUSTOMER_ADDRESS_RESPONSE_MESSAGES } from './response-messages.constants';
-
-import type { FastifyRequest } from 'fastify';
 import type {
     CustomerAddressResponse,
     CustomerAddressesListResponse,
@@ -30,10 +39,9 @@ import type {
 @ApiTags('Customer Addresses')
 @ApiBearerAuth()
 @Controller({
-    path: 'customers/me/addresses',
+    path: '',
     version: '1',
 })
-@UseGuards(JwtAuthGuard)
 export class CustomersAddressesController {
     constructor(
         private readonly customersAddressesService: CustomersAddressesService,
@@ -42,10 +50,11 @@ export class CustomersAddressesController {
     /**
      * Retrieves all addresses belonging to the authenticated customer.
      *
-     * @param request Fastify request containing the authenticated user's ID.
+     * @param user Authenticated user.
      * @returns The customer's saved addresses.
      */
     @Get()
+    @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Get my addresses',
         description:
@@ -54,15 +63,16 @@ export class CustomersAddressesController {
     @ApiOkResponse({
         description:
             CUSTOMER_ADDRESS_RESPONSE_MESSAGES.CUSTOMER_ADDRESSES_RETRIEVED_SUCCESSFULLY,
+        type: GetCustomerAddressesResponseDto,
     })
     @ApiUnauthorizedResponse({
         description: 'Missing, invalid, or revoked access token.',
     })
     async getMyAddresses(
-        @Req() request: FastifyRequest,
+        @CurrentUser() user: User,
     ): Promise<CustomerAddressesListResponse> {
         const addresses = await this.customersAddressesService.findByUserId(
-            request.user.userId,
+            user.id,
         );
 
         return {
@@ -76,18 +86,20 @@ export class CustomersAddressesController {
     /**
      * Creates a new address for the authenticated customer.
      *
-     * @param request Fastify request containing the authenticated user's ID.
+     * @param user Authenticated user.
      * @param dto Address data supplied by the customer.
      * @returns The newly created customer address.
      */
     @Post()
+    @HttpCode(HttpStatus.CREATED)
     @ApiOperation({
         summary: 'Create my address',
         description: 'Creates a new address for the authenticated customer.',
     })
-    @ApiOkResponse({
+    @ApiCreatedResponse({
         description:
             CUSTOMER_ADDRESS_RESPONSE_MESSAGES.CUSTOMER_ADDRESS_CREATED_SUCCESSFULLY,
+        type: CreateCustomerAddressResponseDto,
     })
     @ApiBadRequestResponse({
         description: 'The supplied address data is invalid.',
@@ -96,11 +108,11 @@ export class CustomersAddressesController {
         description: 'Missing, invalid, or revoked access token.',
     })
     async createMyAddress(
-        @Req() request: FastifyRequest,
-        @Body() dto: CreateCustomerAddressDto,
+        @CurrentUser() user: User,
+        @Body() dto: CreateCustomerAddressRequestDto,
     ): Promise<CustomerAddressResponse> {
         const address = await this.customersAddressesService.create(
-            request.user.userId,
+            user.id,
             dto,
         );
 
