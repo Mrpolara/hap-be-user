@@ -1,4 +1,4 @@
-// src/modules/customers/bookings/response-messages.constants.ts
+// src/modules/customers/customers-bookings/response-messages.constants.ts
 
 /**
  * Response messages used by customer booking APIs.

@@ -4,7 +4,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import type { Booking } from '@/database/types';
 
-import { CustomersRepository } from '../customers.repository';
+import { CustomersRepository } from '@/modules/customers/customers.repository';
 
 import { CustomersBookingsRepository } from './customers-bookings.repository';
 
