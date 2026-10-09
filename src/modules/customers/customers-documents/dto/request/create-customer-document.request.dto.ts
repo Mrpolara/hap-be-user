@@ -1,4 +1,4 @@
-// src/modules/customers/documents/dto/create-customer-document.dto.ts
+// src/modules/customers/customers-documents/dto/request/create-customer-document.request.dto.ts
 
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
@@ -11,12 +11,7 @@ import {
 
 import { documentTypeEnum } from '@/database/schema';
 
-/**
- * Data required to create a customer document.
- *
- * The customer ID is resolved internally from the authenticated user.
- */
-export class CreateCustomerDocumentDto {
+export class CreateCustomerDocumentRequestDto {
     /**
      * Type of document being submitted.
      */
@@ -42,7 +37,7 @@ export class CreateCustomerDocumentDto {
     documentNumber?: string;
 
     /**
-     * Storage key identifying the uploaded document in object storage.
+     * Storage key of the uploaded document.
      */
     @ApiProperty({
         description: 'Storage key of the uploaded document.',
@@ -54,7 +49,7 @@ export class CreateCustomerDocumentDto {
     storageKey: string;
 
     /**
-     * Optional expiration date of the document.
+     * Expiration date of the document in ISO 8601 format.
      */
     @ApiPropertyOptional({
         description: 'Expiration date of the document in ISO 8601 format.',

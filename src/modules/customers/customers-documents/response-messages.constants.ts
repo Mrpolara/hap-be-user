@@ -1,4 +1,4 @@
-// src/modules/customers/documents/response-messages.constants.ts
+// src/modules/customers/customers-documents/response-messages.constants.ts
 
 /**
  * Response messages used by customer document APIs.

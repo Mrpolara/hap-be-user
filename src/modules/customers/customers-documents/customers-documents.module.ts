@@ -4,11 +4,11 @@ import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@/database/database.module';
 
-import { CustomersRepository } from '../customers.repository';
+import { CustomersRepository } from '@/modules/customers/customers.repository';
 
 import { CustomersDocumentsController } from './customers-documents.controller';
-import { CustomerDocumentsRepository } from './customer-documents.repository';
-import { CustomerDocumentsService } from './customer-documents.service';
+import { CustomersDocumentsRepository } from './customers-documents.repository';
+import { CustomersDocumentsService } from './customers-documents.service';
 
 /**
  * Provides the customer documents feature.
@@ -20,10 +20,10 @@ import { CustomerDocumentsService } from './customer-documents.service';
     imports: [DatabaseModule],
     providers: [
         CustomersRepository,
-        CustomerDocumentsRepository,
-        CustomerDocumentsService,
+        CustomersDocumentsRepository,
+        CustomersDocumentsService,
     ],
     controllers: [CustomersDocumentsController],
-    exports: [CustomerDocumentsService],
+    exports: [CustomersDocumentsService],
 })
 export class CustomersDocumentsModule {}

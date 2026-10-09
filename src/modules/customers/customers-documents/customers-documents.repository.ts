@@ -1,4 +1,4 @@
-// src/modules/customers/documents/customer-documents.repository.ts
+// src/modules/customers/documents/customers-documents.repository.ts
 
 import { Inject, Injectable } from '@nestjs/common';
 import { desc, eq } from 'drizzle-orm';
@@ -18,7 +18,7 @@ import type { CustomerDocument, NewCustomerDocument } from '@/database/types';
  * contain customer-facing business logic.
  */
 @Injectable()
-export class CustomerDocumentsRepository {
+export class CustomersDocumentsRepository {
     constructor(
         @Inject(DRIZZLE_DB)
         private readonly db: DrizzleDb,

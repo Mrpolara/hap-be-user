@@ -1,12 +1,12 @@
-// src/modules/customers/documents/customer-documents.service.ts
+// src/modules/customers/customers-documents/customers-documents.service.ts
 
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { CustomersRepository } from '@/modules/customers/customers.repository';
+
+import { CustomersDocumentsRepository } from './customers-documents.repository';
+
 import type { CustomerDocument, NewCustomerDocument } from '@/database/types';
-
-import { CustomersRepository } from '../customers.repository';
-
-import { CustomerDocumentsRepository } from './customer-documents.repository';
 
 /**
  * Provides business logic for managing customer documents.
@@ -15,9 +15,9 @@ import { CustomerDocumentsRepository } from './customer-documents.repository';
  * performing document operations.
  */
 @Injectable()
-export class CustomerDocumentsService {
+export class CustomersDocumentsService {
     constructor(
-        private readonly customerDocumentsRepository: CustomerDocumentsRepository,
+        private readonly customersDocumentsRepository: CustomersDocumentsRepository,
         private readonly customersRepository: CustomersRepository,
     ) {}
 
@@ -31,11 +31,10 @@ export class CustomerDocumentsService {
     async findByUserId(userId: string): Promise<CustomerDocument[]> {
         const customer = await this.customersRepository.findByUserId(userId);
 
-        if (!customer) {
+        if (!customer)
             throw new NotFoundException('Customer profile not found');
-        }
 
-        return this.customerDocumentsRepository.findByCustomerId(customer.id);
+        return this.customersDocumentsRepository.findByCustomerId(customer.id);
     }
 
     /**
@@ -54,11 +53,10 @@ export class CustomerDocumentsService {
     ): Promise<CustomerDocument> {
         const customer = await this.customersRepository.findByUserId(userId);
 
-        if (!customer) {
+        if (!customer)
             throw new NotFoundException('Customer profile not found');
-        }
 
-        return this.customerDocumentsRepository.create({
+        return this.customersDocumentsRepository.create({
             ...data,
             customerId: customer.id,
         });
