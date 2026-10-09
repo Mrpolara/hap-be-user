@@ -7,7 +7,7 @@ import { customerAddresses } from './customers-addresses';
 import { customerDocuments } from './customers-documents';
 import { customers } from './customers';
 import { masterFeatures } from './master-features';
-import { ownerDocuments } from './owner-documents';
+import { ownerDocuments } from './owners-documents';
 import { owners } from './owners';
 import { payments } from './payments';
 import { payoutItems } from './payout-items';

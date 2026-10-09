@@ -5,7 +5,7 @@ export * from './users';
 export * from './customers';
 export * from './customers-addresses';
 export * from './customers-documents';
-export * from './owner-documents';
+export * from './owners-documents';
 export * from './owners';
 export * from './master-features';
 export * from './vehicles';
