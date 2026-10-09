@@ -13,11 +13,12 @@ import { twilioConfig } from './integrations/twilio/twilio.config';
 import { databaseConfig } from './database/database.config';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
-import { OwnerModule } from './modules/owner/owner.module';
+import { OwnersModule } from './modules/owners/owners.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { HealthModule } from './health/health.module';
 
 import { customersRoutes } from './routes/customers.routes';
+import { ownersRoutes } from './routes/owners.routes';
 
 @Module({
     imports: [
@@ -38,7 +39,9 @@ import { customersRoutes } from './routes/customers.routes';
         CustomersModule,
         customersRoutes,
 
-        OwnerModule,
+        OwnersModule,
+        ownersRoutes,
+
         UsersModule,
         HealthModule,
     ],
