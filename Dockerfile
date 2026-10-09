@@ -30,10 +30,6 @@ FROM base AS build
 ENV NODE_ENV=development
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        git \
-        gh \
-        vim \
-        openssh-client \
     && rm -rf /var/lib/apt/lists/*
 RUN npm ci
 COPY . .
