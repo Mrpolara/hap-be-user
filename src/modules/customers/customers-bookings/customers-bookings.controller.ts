@@ -1,6 +1,12 @@
 // src/modules/customers/customers-bookings/customers-bookings.controller.ts
 
-import { Controller, Get, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+    Controller,
+    Get,
+    HttpCode,
+    HttpStatus,
+    UseGuards,
+} from '@nestjs/common';
 import {
     ApiBearerAuth,
     ApiOkResponse,
@@ -15,7 +21,8 @@ import { CustomersBookingsService } from './customers-bookings.service';
 import { GetCustomerBookingsResponseDto } from './dto/response/get-customer-bookings.response.dto';
 import { CUSTOMER_BOOKING_RESPONSE_MESSAGES } from './response-messages.constants';
 import type { CustomerBookingsListResponse } from './customers-bookings.types';
-import type { User } from '@/database/types';
+import type { AuthenticatedUser } from '@/modules/auth/auth.types';
+import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 
 /**
  * Handles authenticated customer booking endpoints.
@@ -24,6 +31,7 @@ import type { User } from '@/database/types';
  */
 @ApiTags('Customer Bookings')
 @ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
 @Controller({
     path: '',
     version: '1',
@@ -55,10 +63,10 @@ export class CustomersBookingsController {
         description: 'Missing, invalid, or revoked access token.',
     })
     async getMyBookings(
-        @CurrentUser() user: User,
+        @CurrentUser() user: AuthenticatedUser,
     ): Promise<CustomerBookingsListResponse> {
         const bookings = await this.customersBookingsService.findByUserId(
-            user.id,
+            user.userId,
         );
 
         return {

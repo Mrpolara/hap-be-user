@@ -14,6 +14,7 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 type ExceptionResponse = {
     message?: string | string[];
     error?: string;
+    retryAfter?: number;
 };
 
 type ErrorResponse = {
@@ -77,13 +78,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ) {
             this.logger.error(
                 {
-                    err: exception,
                     method: request.method,
-                    url: request.url,
-                    requestId: request.id,
+                    statusCode,
                 },
                 'Unhandled application exception',
             );
+        }
+
+        if (isHttpException && statusCode === HttpStatus.TOO_MANY_REQUESTS) {
+            const body = exception.getResponse() as ExceptionResponse;
+            if (Number.isSafeInteger(body.retryAfter) && body.retryAfter! > 0)
+                reply.header('Retry-After', body.retryAfter!);
         }
 
         const response: ErrorResponse = {

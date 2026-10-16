@@ -2,6 +2,7 @@
 
 import {
     boolean,
+    uniqueIndex,
     index,
     integer,
     pgTable,
@@ -37,5 +38,11 @@ export const vehicleImages = pgTable(
             .defaultNow()
             .notNull(),
     },
-    (table) => [index('vehicle_images_vehicle_id_idx').on(table.vehicleId)],
+    (table) => [
+        uniqueIndex('vehicle_images_vehicle_id_sort_order_idx').on(
+            table.vehicleId,
+            table.sortOrder,
+        ),
+        index('vehicle_images_vehicle_id_idx').on(table.vehicleId),
+    ],
 );

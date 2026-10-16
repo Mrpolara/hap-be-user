@@ -1,8 +1,14 @@
+import {
+    FirebaseStorageService,
+    type UserUploadPurpose,
+} from '@/integrations/firebase/firebase-storage.service';
 // src/modules/users/users.service.ts
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
 import { UsersRepository } from './users.repository';
+import { UsersDocumentsService } from './users-documents/users-documents.service';
 
 import type { User } from '@/database/types';
 import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
@@ -34,7 +40,53 @@ interface PhoneIdentity {
  */
 @Injectable()
 export class UsersService {
-    constructor(private readonly usersRepository: UsersRepository) {}
+    constructor(
+        private readonly usersRepository: UsersRepository,
+        private readonly storage: FirebaseStorageService,
+        private readonly usersDocumentsService: UsersDocumentsService,
+    ) {}
+
+    issueUpload(
+        userId: string,
+        purpose: UserUploadPurpose,
+        contentType: string,
+    ) {
+        return this.storage.issueUpload(userId, purpose, contentType);
+    }
+
+    async toResponse(user: User): Promise<AuthUserResponseDto> {
+        return AuthUserResponseDto.from(
+            user,
+            user.profilePicture
+                ? await this.storage.signedRead(
+                      user.id,
+                      user.profilePicture,
+                      'profile',
+                  )
+                : null,
+        );
+    }
+
+    async getProfile(userId: string) {
+        const user = await this.findById(userId);
+        if (!user || user.deletedAt)
+            throw new NotFoundException('User not found');
+        return {
+            user: await this.toResponse(user),
+            roles: await this.findRoles(userId),
+            isOnboarded: Boolean(user.firstName),
+            documents:
+                await this.usersDocumentsService.findSummaryByUserId(userId),
+        };
+    }
+
+    async findRoles(userId: string, db?: DrizzleDbOrTx) {
+        return this.usersRepository.findRoles(userId, db);
+    }
+
+    async isSuspended(userId: string, db?: DrizzleDbOrTx): Promise<boolean> {
+        return this.usersRepository.isSuspended(userId, db);
+    }
 
     /**
      * Finds a user by their email address.
@@ -67,8 +119,6 @@ export class UsersService {
      */
     async createUser(data: {
         language: string | null;
-        countryCode?: string | null;
-        phoneNumber?: string | null;
         phoneE164?: string | null;
         email?: string | null;
     }): Promise<User> {
@@ -88,7 +138,7 @@ export class UsersService {
     async findOrCreateByPhone(
         phone: PhoneIdentity,
         db?: DrizzleDbOrTx,
-    ): Promise<User> {
+    ): Promise<{ user: User; created: boolean }> {
         return this.usersRepository.findOrCreateByPhone(phone, db);
     }
 
@@ -108,6 +158,13 @@ export class UsersService {
             language?: string;
         },
     ): Promise<User | undefined> {
+        if (data.profilePicture !== undefined) {
+            await this.storage.validateObject(
+                userId,
+                data.profilePicture,
+                'profile',
+            );
+        }
         return this.usersRepository.updateProfile(userId, data);
     }
 }

@@ -1,6 +1,8 @@
 // src/database/schema/bookings.ts
 
 import {
+    check,
+    char,
     index,
     numeric,
     pgTable,
@@ -9,7 +11,8 @@ import {
     varchar,
 } from 'drizzle-orm/pg-core';
 
-import { customers } from './customers';
+import { users } from './users';
+import { sql } from 'drizzle-orm';
 import { bookingStatusEnum } from './enums';
 import { vehicles } from './vehicles';
 
@@ -20,7 +23,7 @@ export const bookings = pgTable(
 
         customerId: uuid('customer_id')
             .notNull()
-            .references(() => customers.id, {
+            .references(() => users.id, {
                 onDelete: 'restrict',
             }),
 
@@ -71,11 +74,41 @@ export const bookings = pgTable(
             scale: 2,
         }).notNull(),
 
+        holdExpiresAt: timestamp('hold_expires_at', { withTimezone: true }),
+        rentalAmount: numeric('rental_amount', {
+            precision: 12,
+            scale: 2,
+        }).notNull(),
+        extrasAmount: numeric('extras_amount', {
+            precision: 12,
+            scale: 2,
+        }).notNull(),
+        taxAmount: numeric('tax_amount', { precision: 12, scale: 2 }).notNull(),
+        depositAmount: numeric('deposit_amount', {
+            precision: 12,
+            scale: 2,
+        }).notNull(),
+        currency: char('currency', { length: 3 }).default('INR').notNull(),
+        taxRateSnapshot: numeric('tax_rate_snapshot'),
+        hourlyRateSnapshot: numeric('hourly_rate_snapshot', {
+            precision: 12,
+            scale: 2,
+        }),
+        dailyRateSnapshot: numeric('daily_rate_snapshot', {
+            precision: 12,
+            scale: 2,
+        }),
+        cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+        cancelledBy: uuid('cancelled_by').references(() => users.id, {
+            onDelete: 'restrict',
+        }),
         cancellationReason: varchar('cancellation_reason', {
             length: 500,
         }),
 
-        status: bookingStatusEnum('status').default('pending').notNull(),
+        status: bookingStatusEnum('status')
+            .default('pending_payment')
+            .notNull(),
 
         createdAt: timestamp('created_at', {
             withTimezone: true,
@@ -87,6 +120,7 @@ export const bookings = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [
@@ -96,6 +130,14 @@ export const bookings = pgTable(
 
         index('bookings_status_idx').on(table.status),
 
-        index('bookings_dates_idx').on(table.startTime, table.endTime),
+        index('bookings_vehicle_id_start_time_end_time_idx')
+            .on(table.vehicleId, table.startTime, table.endTime)
+            .where(
+                sql`${table.status} IN ('pending_payment', 'pending_owner_approval', 'confirmed', 'active')`,
+            ),
+        check(
+            'bookings_time_check',
+            sql`${table.endTime} > ${table.startTime}`,
+        ),
     ],
 );

@@ -1,5 +1,9 @@
+import { FirebaseModule } from '@/integrations/firebase/firebase.module';
 // src/modules/users/users.module.ts
 
+import { UsersController } from './users.controller';
+import { UsersAddressesModule } from './users-addresses/users-addresses.module';
+import { UsersDocumentsModule } from './users-documents/users-documents.module';
 import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@/database/database.module';
@@ -14,7 +18,13 @@ import { UsersService } from './users.service';
  * for use by other application modules.
  */
 @Module({
-    imports: [DatabaseModule],
+    imports: [
+        FirebaseModule,
+        DatabaseModule,
+        UsersAddressesModule,
+        UsersDocumentsModule,
+    ],
+    controllers: [UsersController],
     providers: [UsersRepository, UsersService],
     exports: [UsersService],
 })

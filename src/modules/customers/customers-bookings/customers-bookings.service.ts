@@ -1,10 +1,8 @@
 // src/modules/customers/customers-bookings/customers-bookings.service.ts
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import type { Booking } from '@/database/types';
-
-import { CustomersRepository } from '@/modules/customers/customers.repository';
 
 import { CustomersBookingsRepository } from './customers-bookings.repository';
 
@@ -18,7 +16,6 @@ import { CustomersBookingsRepository } from './customers-bookings.repository';
 export class CustomersBookingsService {
     constructor(
         private readonly customersBookingsRepository: CustomersBookingsRepository,
-        private readonly customersRepository: CustomersRepository,
     ) {}
 
     /**
@@ -29,12 +26,6 @@ export class CustomersBookingsService {
      * @throws NotFoundException When the customer profile does not exist.
      */
     async findByUserId(userId: string): Promise<Booking[]> {
-        const customer = await this.customersRepository.findByUserId(userId);
-
-        if (!customer) {
-            throw new NotFoundException('Customer profile not found');
-        }
-
-        return this.customersBookingsRepository.findByCustomerId(customer.id);
+        return this.customersBookingsRepository.findByCustomerId(userId);
     }
 }

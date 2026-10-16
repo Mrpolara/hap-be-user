@@ -1,5 +1,6 @@
 // src/modules/auth/token.service.ts
 
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -9,10 +10,6 @@ import type {
     RefreshTokenPayload,
     TokenPair,
 } from './auth.types';
-
-type JwtExpiresIn = NonNullable<
-    Parameters<JwtService['signAsync']>[1]
->['expiresIn'];
 
 /**
  * Handles JWT access-token and refresh-token generation and validation.
@@ -24,8 +21,8 @@ type JwtExpiresIn = NonNullable<
 export class TokenService {
     private readonly accessSecret: string;
     private readonly refreshSecret: string;
-    private readonly accessExpiresIn: JwtExpiresIn;
-    private readonly refreshExpiresIn: JwtExpiresIn;
+    private readonly accessExpiresIn: number;
+    private readonly refreshExpiresIn: number;
 
     constructor(
         private readonly jwtService: JwtService,
@@ -35,9 +32,13 @@ export class TokenService {
 
         this.refreshSecret = this.getSecret('JWT_REFRESH_SECRET');
 
-        this.accessExpiresIn = this.getExpiresIn('JWT_ACCESS_EXPIRES_IN');
+        this.accessExpiresIn = this.configService.getOrThrow<number>(
+            'JWT_ACCESS_TTL_SECONDS',
+        );
 
-        this.refreshExpiresIn = this.getExpiresIn('JWT_REFRESH_EXPIRES_IN');
+        this.refreshExpiresIn = this.configService.getOrThrow<number>(
+            'JWT_REFRESH_TTL_SECONDS',
+        );
     }
 
     /**
@@ -69,10 +70,13 @@ export class TokenService {
         const [accessToken, refreshToken] = await Promise.all([
             this.jwtService.signAsync(accessPayload, {
                 secret: this.accessSecret,
+                algorithm: 'HS256',
                 expiresIn: this.accessExpiresIn,
             }),
             this.jwtService.signAsync(refreshPayload, {
                 secret: this.refreshSecret,
+                jwtid: randomUUID(),
+                algorithm: 'HS256',
                 expiresIn: this.refreshExpiresIn,
             }),
         ]);
@@ -93,6 +97,7 @@ export class TokenService {
     async verifyAccessToken(token: string): Promise<AccessTokenPayload> {
         return this.jwtService.verifyAsync<AccessTokenPayload>(token, {
             secret: this.accessSecret,
+            algorithms: ['HS256'],
         });
     }
 
@@ -106,6 +111,7 @@ export class TokenService {
     async verifyRefreshToken(token: string): Promise<RefreshTokenPayload> {
         return this.jwtService.verifyAsync<RefreshTokenPayload>(token, {
             secret: this.refreshSecret,
+            algorithms: ['HS256'],
         });
     }
 
@@ -128,22 +134,8 @@ export class TokenService {
         return value;
     }
 
-    /**
-     * Reads and validates a JWT expiration value from configuration.
-     *
-     * Supported units are seconds, minutes, hours, days, weeks, and years.
-     *
-     * @param name Environment/configuration key containing the expiration.
-     * @returns Validated JWT expiration value.
-     * @throws Error When the expiration format is invalid.
-     */
-    private getExpiresIn(name: string): JwtExpiresIn {
-        const value = this.configService.getOrThrow<string>(name).trim();
-
-        if (!/^\d+(s|m|h|d|w|y)$/.test(value)) {
-            throw new Error(`${name} must use a format like 15m, 1h, or 30d`);
-        }
-
-        return value as JwtExpiresIn;
+    getRefreshTokenExpiresAt(token: string): Date {
+        const payload = this.jwtService.decode<{ exp: number }>(token);
+        return new Date(payload.exp * 1000);
     }
 }

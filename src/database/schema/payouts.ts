@@ -10,7 +10,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { payoutStatusEnum } from './enums';
-import { owners } from './owners';
+import { ownerProfiles } from './owner-profiles';
 
 export const payouts = pgTable(
     'payouts',
@@ -19,7 +19,7 @@ export const payouts = pgTable(
 
         ownerId: uuid('owner_id')
             .notNull()
-            .references(() => owners.id, {
+            .references(() => ownerProfiles.userId, {
                 onDelete: 'restrict',
             }),
 
@@ -56,6 +56,7 @@ export const payouts = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [

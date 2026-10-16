@@ -23,6 +23,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         super({
             jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
             ignoreExpiration: false,
+            algorithms: ['HS256'],
             secretOrKey: configService.getOrThrow<string>('JWT_ACCESS_SECRET'),
         });
     }
@@ -48,6 +49,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         return {
             userId: payload.sub,
             sessionId: payload.sid,
+            roles: session.roles,
         };
     }
 }

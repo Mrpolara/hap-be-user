@@ -1,6 +1,12 @@
 // src/database/schema/vehicles.ts
 
+import { sql } from 'drizzle-orm';
+import { cities } from './cities';
+import { users } from './users';
 import {
+    boolean,
+    check,
+    uniqueIndex,
     index,
     integer,
     numeric,
@@ -12,12 +18,11 @@ import {
 
 import {
     fuelTypeEnum,
-    priceUnitEnum,
     transmissionEnum,
     vehicleStatusEnum,
     vehicleTypeEnum,
 } from './enums';
-import { owners } from './owners';
+import { ownerProfiles } from './owner-profiles';
 
 export const vehicles = pgTable(
     'vehicles',
@@ -26,7 +31,7 @@ export const vehicles = pgTable(
 
         ownerId: uuid('owner_id')
             .notNull()
-            .references(() => owners.id, {
+            .references(() => ownerProfiles.userId, {
                 onDelete: 'restrict',
             }),
 
@@ -54,13 +59,34 @@ export const vehicles = pgTable(
             length: 50,
         }).notNull(),
 
-        priceUnit: priceUnitEnum('price_unit').notNull(),
-
-        basePrice: numeric('base_price', {
+        dailyRate: numeric('daily_rate', {
             precision: 12,
             scale: 2,
         }).notNull(),
 
+        hourlyRate: numeric('hourly_rate', { precision: 12, scale: 2 }),
+        securityDeposit: numeric('security_deposit', {
+            precision: 12,
+            scale: 2,
+        })
+            .default('0')
+            .notNull(),
+        latitude: numeric('latitude', { precision: 9, scale: 6 }),
+        longitude: numeric('longitude', { precision: 9, scale: 6 }),
+        instantBook: boolean('instant_book').default(true).notNull(),
+        commercialUse: boolean('commercial_use').default(false).notNull(),
+        submittedAt: timestamp('submitted_at', { withTimezone: true }),
+        reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+        reviewedBy: uuid('reviewed_by').references(() => users.id, {
+            onDelete: 'restrict',
+        }),
+        rejectionReason: varchar('rejection_reason', { length: 500 }),
+        registrationNumberNormalized: varchar(
+            'registration_number_normalized',
+            { length: 30 },
+        ).generatedAlwaysAs(
+            sql`upper(regexp_replace(registration_number, '[[:space:]]', '', 'g'))`,
+        ),
         vehicleType: vehicleTypeEnum('vehicle_type').notNull(),
 
         transmission: transmissionEnum('transmission').notNull(),
@@ -71,9 +97,9 @@ export const vehicles = pgTable(
             length: 100,
         }).notNull(),
 
-        city: varchar('city', {
-            length: 100,
-        }).notNull(),
+        cityId: uuid('city_id').references(() => cities.id, {
+            onDelete: 'restrict',
+        }),
 
         createdAt: timestamp('created_at', {
             withTimezone: true,
@@ -85,11 +111,42 @@ export const vehicles = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [
+        check(
+            'vehicles_manufacturing_year_check',
+            sql`${table.manufacturingYear} BETWEEN 1900 AND extract(year FROM (now() AT TIME ZONE 'UTC'))::integer + 1`,
+        ),
         index('vehicles_owner_id_idx').on(table.ownerId),
 
         index('vehicles_status_idx').on(table.status),
+        index('vehicles_city_id_idx').on(table.cityId),
+        uniqueIndex('vehicles_registration_number_normalized_idx').on(
+            table.registrationNumberNormalized,
+        ),
+        check('vehicles_daily_rate_check', sql`${table.dailyRate} > 0`),
+        check('vehicles_hourly_rate_check', sql`${table.hourlyRate} >= 0`),
+        check(
+            'vehicles_security_deposit_check',
+            sql`${table.securityDeposit} >= 0`,
+        ),
+        check(
+            'vehicles_seating_capacity_check',
+            sql`${table.seatingCapacity} > 0`,
+        ),
+        check(
+            'vehicles_latitude_check',
+            sql`${table.latitude} BETWEEN -90 AND 90`,
+        ),
+        check(
+            'vehicles_longitude_check',
+            sql`${table.longitude} BETWEEN -180 AND 180`,
+        ),
+        check(
+            'vehicles_location_check',
+            sql`${table.status} = 'draft' OR (${table.latitude} IS NOT NULL AND ${table.longitude} IS NOT NULL AND ${table.cityId} IS NOT NULL)`,
+        ),
     ],
 );

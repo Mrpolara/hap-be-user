@@ -3,32 +3,24 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getStorage } from 'firebase-admin/storage';
 
-import { FIREBASE_AUTH } from './firebase.constants';
+import { FIREBASE_STORAGE } from './firebase.constants';
 import { firebaseConfig } from './firebase.config';
-import { FirebaseService } from './firebase.service';
 
 import type { ConfigType } from '@nestjs/config';
+import { FirebaseStorageService } from './firebase-storage.service';
 
 /**
  * Provides Firebase Admin integration for the application.
  *
- * Initializes or reuses the Firebase Admin application and exposes
- * the Firebase Authentication service through the FirebaseService.
+ * Initializes or reuses the Firebase Admin application for private storage.
  */
 @Module({
     imports: [ConfigModule.forFeature(firebaseConfig)],
     providers: [
         {
-            /**
-             * Creates the Firebase Admin Authentication instance.
-             *
-             * An existing Firebase Admin application is reused when one
-             * has already been initialized; otherwise, a new application
-             * is initialized using the configured service account.
-             */
-            provide: FIREBASE_AUTH,
+            provide: FIREBASE_STORAGE,
             inject: [firebaseConfig.KEY],
             useFactory: (config: ConfigType<typeof firebaseConfig>) => {
                 const app =
@@ -41,12 +33,11 @@ import type { ConfigType } from '@nestjs/config';
                                   privateKey: config.privateKey,
                               }),
                           });
-
-                return getAuth(app);
+                return getStorage(app).bucket(config.storageBucket);
             },
         },
-        FirebaseService,
+        FirebaseStorageService,
     ],
-    exports: [FirebaseService],
+    exports: [FirebaseStorageService],
 })
 export class FirebaseModule {}

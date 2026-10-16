@@ -1,0 +1,70 @@
+// src/database/schema/customer-documents.ts
+
+import {
+    text,
+    index,
+    pgTable,
+    timestamp,
+    uuid,
+    varchar,
+} from 'drizzle-orm/pg-core';
+
+import { documentStatusEnum, documentTypeEnum } from './enums';
+
+import { users } from './users';
+
+export const userDocuments = pgTable(
+    'user_documents',
+    {
+        id: uuid('id').defaultRandom().primaryKey(),
+
+        userId: uuid('user_id')
+            .notNull()
+            .references(() => users.id, {
+                onDelete: 'restrict',
+            }),
+
+        documentType: documentTypeEnum('document_type').notNull(),
+
+        documentNumber: text('document_number'),
+
+        storageKey: varchar('storage_key', {
+            length: 500,
+        }).notNull(),
+
+        status: documentStatusEnum('status').default('pending').notNull(),
+
+        rejectionReason: varchar('rejection_reason', {
+            length: 500,
+        }),
+
+        expiresAt: timestamp('expires_at', {
+            withTimezone: true,
+        }),
+
+        verifiedAt: timestamp('verified_at', {
+            withTimezone: true,
+        }),
+
+        reviewedBy: uuid('reviewed_by').references(() => users.id, {
+            onDelete: 'restrict',
+        }),
+        reviewedAt: timestamp('reviewed_at', {
+            withTimezone: true,
+        }),
+
+        createdAt: timestamp('created_at', {
+            withTimezone: true,
+        })
+            .defaultNow()
+            .notNull(),
+
+        updatedAt: timestamp('updated_at', {
+            withTimezone: true,
+        })
+            .defaultNow()
+            .$onUpdate(() => new Date())
+            .notNull(),
+    },
+    (table) => [index('user_documents_user_id_idx').on(table.userId)],
+);

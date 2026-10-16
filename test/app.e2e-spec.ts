@@ -1,29 +1,1706 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
-import request from 'supertest';
-import { App } from 'supertest/types';
-import { AppModule } from './../src/app.module';
+import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import {
+    FastifyAdapter,
+    NestFastifyApplication,
+} from '@nestjs/platform-fastify';
+import { JwtService } from '@nestjs/jwt';
+import { Pool } from 'pg';
+import { createHash, randomUUID } from 'node:crypto';
+import { AppModule } from '../src/app.module';
+import { validateEnvironment } from '../src/config/env.validation';
+import { configureApp } from '../src/app.setup';
+import { runMigrations } from '../scripts/migrate';
+import { PG_POOL } from '@/database/database.constants';
+import { FIREBASE_STORAGE } from '@/integrations/firebase/firebase.constants';
+import { TWILIO_CLIENT } from '@/integrations/twilio/twilio.constants';
+import { UsersService } from '@/modules/users/users.service';
+import { UsersAddressesService } from '@/modules/users/users-addresses/users-addresses.service';
+import { UsersDocumentsService } from '@/modules/users/users-documents/users-documents.service';
+import { DRIZZLE_DB } from '@/database/database.constants';
+import type { DrizzleDb } from '@/database/database-drizzle.types';
+import { AuthService } from '@/modules/auth/auth.service';
+import { TokenService } from '@/modules/auth/token.service';
+import { SessionRepository } from '@/modules/auth/session.repository';
+import { AuthRateLimitsService } from '@/modules/auth/auth-rate-limits.service';
+import type { OtpVerificationResult } from '@/modules/auth/auth.types';
 
-describe('AppController (e2e)', () => {
-    let app: INestApplication<App>;
+describe('Phase 0 real Postgres security gates', () => {
+    let app: NestFastifyApplication;
+    let pool: Pool;
+    const twilioCalls = jest.fn();
+    const storageFile = {
+        getSignedUrl: jest
+            .fn()
+            .mockResolvedValue(['https://storage.example.com/signed']),
+        getMetadata: jest.fn().mockResolvedValue([
+            {
+                size: '128',
+                contentType: 'image/jpeg',
+                generation: '1',
+            },
+        ]),
+        download: jest
+            .fn()
+            .mockResolvedValue([Buffer.from([0xff, 0xd8, 0xff])]),
+    };
+    const storageBucket = { file: jest.fn(() => storageFile) };
+    const phone = {
+        countryCode: '+91',
+        phoneNumber: '9876543210',
+        code: '543210',
+    };
+    const body = (result: { json: <T>() => T }) =>
+        result.json<{ success: boolean; data: OtpVerificationResult }>();
+    const login = () =>
+        app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/verify-otp',
+            payload: phone,
+        });
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
-    beforeEach(async () => {
-        const moduleFixture: TestingModule = await Test.createTestingModule({
-            imports: [AppModule],
-        }).compile();
-
-        app = moduleFixture.createNestApplication();
+    beforeAll(async () => {
+        const migrationPool = new Pool({
+            connectionString: process.env.DATABASE_URL,
+        });
+        try {
+            await runMigrations(migrationPool);
+        } finally {
+            await migrationPool.end();
+        }
+        const module = await Test.createTestingModule({ imports: [AppModule] })
+            .overrideProvider(TWILIO_CLIENT)
+            .useValue({ verify: { v2: { services: twilioCalls } } })
+            .overrideProvider(FIREBASE_STORAGE)
+            .useValue(storageBucket)
+            .compile();
+        app = module.createNestApplication<NestFastifyApplication>(
+            new FastifyAdapter({ trustProxy: false }),
+        );
+        await configureApp(app);
         await app.init();
+        await app.getHttpAdapter().getInstance().ready();
+        pool = app.get<Pool>(PG_POOL);
+    }, 30000);
+    beforeEach(async () => {
+        await pool.query(
+            'TRUNCATE users, cities, master_features, auth_rate_limits CASCADE',
+        );
+        jest.clearAllMocks();
+    });
+    afterAll(async () => {
+        if (app) await app.close();
     });
 
-    it('/ (GET)', () => {
-        return request(app.getHttpServer())
-            .get('/')
-            .expect(200)
-            .expect('Hello World!');
+    it('Phase1 concurrent provisioning creates one identity and one customer role', async () => {
+        const db = app.get<DrizzleDb>(DRIZZLE_DB);
+        const users = app.get(UsersService);
+        const identities = await Promise.all(
+            Array.from({ length: 20 }, () =>
+                db.transaction((tx) =>
+                    users.findOrCreateByPhone(
+                        {
+                            countryCode: '91',
+                            phoneNumber: '9876543210',
+                            phoneE164: '+919876543210',
+                        },
+                        tx,
+                    ),
+                ),
+            ),
+        );
+        expect(new Set(identities.map((item) => item.user.id)).size).toBe(1);
+        expect(identities.filter((item) => item.created)).toHaveLength(1);
+        const rows = await pool.query<{ count: string }>(
+            'SELECT count(*) FROM user_roles',
+        );
+        expect(rows.rows[0].count).toBe('1');
+        expect(
+            identities.every(
+                (item) =>
+                    item.user.language === null && item.user.firstName === null,
+            ),
+        ).toBe(true);
     });
 
-    afterEach(async () => {
-        await app.close();
+    it('Phase1 auth contract preserves one new user across 20 concurrent OTP sessions', async () => {
+        // Isolate transaction concurrency from the five-attempt phone budget.
+        // Separate HTTP tests exercise the real, unmodified rate limits.
+        const consume = jest
+            .spyOn(app.get(AuthRateLimitsService), 'consume')
+            .mockResolvedValue(undefined);
+        let responses: OtpVerificationResult[];
+        try {
+            responses = await Promise.all(
+                Array.from({ length: 20 }, () =>
+                    app
+                        .get(AuthService)
+                        .verifyOtp(
+                            phone.countryCode,
+                            phone.phoneNumber,
+                            phone.code,
+                        ),
+                ),
+            );
+        } finally {
+            consume.mockRestore();
+        }
+        expect(
+            new Set(responses.map((response) => response.user.id)).size,
+        ).toBe(1);
+        expect(responses.filter((response) => response.isNewUser)).toHaveLength(
+            1,
+        );
+        for (const response of responses) {
+            expect(response.isOnboarded).toBe(false);
+            expect(response.roles).toEqual(['customer']);
+        }
+        const counts = await pool.query<{
+            users: string;
+            roles: string;
+            sessions: string;
+        }>(`SELECT (SELECT count(*) FROM users) AS users,
+            (SELECT count(*) FROM user_roles) AS roles,
+            (SELECT count(*) FROM sessions) AS sessions`);
+        expect(counts.rows[0]).toEqual({
+            users: '1',
+            roles: '1',
+            sessions: '20',
+        });
+        const tokens = app.get(TokenService);
+        const sessionIds = await Promise.all(
+            responses.map(async (response) => {
+                const access = await tokens.verifyAccessToken(
+                    response.accessToken,
+                );
+                const refresh = await tokens.verifyRefreshToken(
+                    response.refreshToken,
+                );
+                expect(access).toMatchObject({
+                    sub: response.user.id,
+                    type: 'access',
+                });
+                expect(refresh).toMatchObject({
+                    sub: response.user.id,
+                    sid: access.sid,
+                    type: 'refresh',
+                });
+                const stored = await pool.query<{
+                    user_id: string;
+                    refresh_token_hash: string;
+                    revoked_at: Date | null;
+                }>(
+                    'SELECT user_id, refresh_token_hash, revoked_at FROM sessions WHERE id=$1',
+                    [access.sid],
+                );
+                expect(stored.rows).toEqual([
+                    {
+                        user_id: response.user.id,
+                        refresh_token_hash: createHash('sha256')
+                            .update(response.refreshToken)
+                            .digest('hex'),
+                        revoked_at: null,
+                    },
+                ]);
+                return access.sid;
+            }),
+        );
+        expect(new Set(sessionIds).size).toBe(20);
+    });
+
+    it('Phase1 returns normalized user contract and removes old profile route', async () => {
+        const tokens = body(await login()).data;
+        expect(tokens.roles).toEqual(['customer']);
+        expect(tokens.isOnboarded).toBe(false);
+        expect(tokens.user.countryCode).toBe('+91');
+        expect(Object.keys(tokens).sort()).toEqual([
+            'accessToken',
+            'isNewUser',
+            'isOnboarded',
+            'refreshToken',
+            'roles',
+            'user',
+        ]);
+        expect(Object.keys(tokens.user).sort()).toEqual([
+            'countryCode',
+            'email',
+            'firstName',
+            'id',
+            'language',
+            'lastName',
+            'phoneNumber',
+            'profilePicture',
+        ]);
+        expect({
+            responseKeys: Object.keys(tokens).sort(),
+            userKeys: Object.keys(tokens.user).sort(),
+        }).toMatchInlineSnapshot(`
+            {
+              "responseKeys": [
+                "accessToken",
+                "isNewUser",
+                "isOnboarded",
+                "refreshToken",
+                "roles",
+                "user",
+              ],
+              "userKeys": [
+                "countryCode",
+                "email",
+                "firstName",
+                "id",
+                "language",
+                "lastName",
+                "phoneNumber",
+                "profilePicture",
+              ],
+            }
+        `);
+        const profile = await app.inject({
+            method: 'GET',
+            url: '/api/v1/users/me',
+            headers: bearer(tokens.accessToken),
+        });
+        expect(profile.statusCode).toBe(200);
+        expect(
+            profile.json<{ data: { documents: unknown[] } }>().data.documents,
+        ).toEqual([]);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/customers/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                    payload: {},
+                })
+            ).statusCode,
+        ).toBe(422);
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                    payload: { language: 'eng' },
+                })
+            ).statusCode,
+        ).toBe(422);
+        const response = await app.inject({
+            method: 'PATCH',
+            url: '/api/v1/users/me',
+            headers: bearer(tokens.accessToken),
+            payload: { firstName: 'Asha' },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(
+            response.json<{ data: { isOnboarded: boolean } }>().data
+                .isOnboarded,
+        ).toBe(true);
+        const language = await app.inject({
+            method: 'PATCH',
+            url: '/api/v1/users/me',
+            headers: bearer(tokens.accessToken),
+            payload: { language: 'gu' },
+        });
+        expect(language.statusCode).toBe(200);
+        expect(
+            language.json<{ data: { user: { language: string } } }>().data.user
+                .language,
+        ).toBe('gu');
+    });
+
+    it('Phase1 soft deletion prevents login and existing-session access', async () => {
+        const tokens = body(await login()).data;
+        await pool.query('UPDATE users SET deleted_at=now()');
+        expect((await login()).statusCode).toBe(403);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+    });
+
+    it('Phase3 grants the owner role transactionally and enforces it from the database', async () => {
+        const customer = body(await login()).data;
+        const denied = await app.inject({
+            method: 'GET',
+            url: '/api/v1/owners/me',
+            headers: bearer(customer.accessToken),
+        });
+        expect(denied.statusCode).toBe(403);
+
+        const create = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(customer.accessToken),
+            payload: { displayName: 'HAP Test Rentals' },
+        });
+        expect(create.statusCode).toBe(201);
+        expect(create.json<{ data: { displayName: string } }>().data).toEqual(
+            expect.objectContaining({ displayName: 'HAP Test Rentals' }),
+        );
+        expect(
+            (
+                await pool.query<{ role: string }>(
+                    "SELECT role FROM user_roles WHERE user_id=$1 AND role='owner' AND revoked_at IS NULL",
+                    [customer.user.id],
+                )
+            ).rows,
+        ).toEqual([{ role: 'owner' }]);
+
+        const ownerProfile = await app.inject({
+            method: 'GET',
+            url: '/api/v1/owners/me',
+            headers: bearer(customer.accessToken),
+        });
+        expect(ownerProfile.statusCode).toBe(200);
+        const repeat = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(customer.accessToken),
+            payload: { displayName: 'HAP Test Rentals' },
+        });
+        expect(repeat.statusCode).toBe(409);
+
+        await pool.query(
+            "UPDATE user_roles SET revoked_at=now() WHERE user_id=$1 AND role='owner'",
+            [customer.user.id],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/owners/me',
+                    headers: bearer(customer.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+    });
+
+    it('Phase3 scopes signed vehicle uploads to the owner and prevents draft activation', async () => {
+        const owner = body(await login()).data;
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/owners/me',
+                    headers: bearer(owner.accessToken),
+                    payload: { displayName: 'Vehicle Owner' },
+                })
+            ).statusCode,
+        ).toBe(201);
+        const city = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO cities (name, state, slug, latitude, longitude)
+                 VALUES ('Test City', 'Test State', 'test-city', 20, 70) RETURNING id`,
+            )
+        ).rows[0];
+        const create = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(owner.accessToken),
+            payload: {
+                brand: 'HAP',
+                model: 'Test',
+                registrationNumber: 'GJ 01 TEST 1',
+                manufacturingYear: 2025,
+                seatingCapacity: 2,
+                color: 'Blue',
+                dailyRate: '100.00',
+                latitude: 20,
+                longitude: 70,
+                instantBook: true,
+                commercialUse: false,
+                vehicleType: 'bike',
+                transmission: 'manual',
+                fuelType: 'petrol',
+                area: 'Test area',
+                cityId: city.id,
+            },
+        });
+        expect(create.statusCode).toBe(201);
+        const vehicleId = create.json<{ data: { id: string } }>().data.id;
+        const upload = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${vehicleId}/uploads`,
+            headers: bearer(owner.accessToken),
+            payload: { purpose: 'image', contentType: 'image/jpeg' },
+        });
+        expect(upload.statusCode).toBe(201);
+        const storageKey = upload.json<{ data: { storageKey: string } }>().data
+            .storageKey;
+        expect(storageKey).toContain(`/vehicles/${vehicleId}/images/`);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/images`,
+                    headers: bearer(owner.accessToken),
+                    payload: { storageKey, isPrimary: true },
+                })
+            ).statusCode,
+        ).toBe(201);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/submit`,
+                    headers: bearer(owner.accessToken),
+                })
+            ).statusCode,
+        ).toBe(400);
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')",
+            [owner.user.id],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/vehicles/${vehicleId}/approve`,
+                    headers: bearer(owner.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+    });
+
+    it('Phase3 owner mutations return 404 outside ownership and never leave invalid primary state', async () => {
+        const owner = body(await login()).data;
+        await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(owner.accessToken),
+            payload: { displayName: 'First Owner' },
+        });
+        const other = await app
+            .get(AuthService)
+            .verifyOtp('+91', '9876543211', '543211');
+        await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(other.accessToken),
+            payload: { displayName: 'Second Owner' },
+        });
+        const city = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO cities (name, state, slug, latitude, longitude)
+                 VALUES ('Another City', 'Test State', 'another-city', 20, 70) RETURNING id`,
+            )
+        ).rows[0];
+        const vehicle = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(owner.accessToken),
+            payload: {
+                brand: 'HAP',
+                model: 'Two',
+                registrationNumber: 'GJ 01 TEST 2',
+                manufacturingYear: 2025,
+                seatingCapacity: 2,
+                color: 'Blue',
+                dailyRate: '100.00',
+                latitude: 20,
+                longitude: 70,
+                instantBook: true,
+                commercialUse: false,
+                vehicleType: 'bike',
+                transmission: 'manual',
+                fuelType: 'petrol',
+                area: 'Test',
+                cityId: city.id,
+            },
+        });
+        const vehicleId = vehicle.json<{ data: { id: string } }>().data.id;
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: `/api/v1/owners/vehicles/${vehicleId}`,
+                    headers: bearer(other.accessToken),
+                    payload: { color: 'Red' },
+                })
+            ).statusCode,
+        ).toBe(404);
+        await pool.query(
+            `INSERT INTO vehicle_images (vehicle_id, storage_key, is_primary)
+             VALUES ($1, $2, true)`,
+            [
+                vehicleId,
+                `uat/owners/${owner.user.id}/vehicles/${vehicleId}/images/${randomUUID()}`,
+            ],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/images/${randomUUID()}/primary`,
+                    headers: bearer(owner.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM vehicle_images WHERE vehicle_id=$1 AND is_primary',
+                    [vehicleId],
+                )
+            ).rows[0].count,
+        ).toBe('1');
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/blocks`,
+                    headers: bearer(other.accessToken),
+                    payload: {
+                        startsAt: '2027-01-01T00:00:00.000Z',
+                        endsAt: '2027-01-02T00:00:00.000Z',
+                    },
+                })
+            ).statusCode,
+        ).toBe(404);
+    });
+
+    it('Phase3 enforces fixed admin permissions and records document review audits', async () => {
+        const user = body(await login()).data;
+        const document = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO user_documents (user_id, document_type, storage_key)
+                 VALUES ($1, 'identity', $2) RETURNING id`,
+                [
+                    user.user.id,
+                    `uat/users/${user.user.id}/documents/${randomUUID()}`,
+                ],
+            )
+        ).rows[0];
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'sub_admin')",
+            [user.user.id],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/admin/vehicles',
+                    headers: bearer(user.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/documents/${document.id}/verify`,
+                    headers: bearer(user.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')",
+            [user.user.id],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/documents/${document.id}/verify`,
+                    headers: bearer(user.accessToken),
+                })
+            ).statusCode,
+        ).toBe(201);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    `SELECT count(*) FROM audit_logs
+                     WHERE actor_id=$1 AND action='user_document.verified' AND entity_id=$2`,
+                    [user.user.id, document.id],
+                )
+            ).rows[0].count,
+        ).toBe('1');
+    });
+
+    it('Phase3 rejects malformed owner inputs without 5xx responses', async () => {
+        const owner = body(await login()).data;
+        await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(owner.accessToken),
+            payload: { displayName: 'Fuzz Owner' },
+        });
+        const payloads: unknown[] = [
+            null,
+            [],
+            { unknown: true },
+            { brand: 5 },
+            { manufacturingYear: -1, commercialUse: 'yes' },
+            { latitude: 999, longitude: -999 },
+        ];
+        for (const payload of payloads) {
+            const response = await app.inject({
+                method: 'POST',
+                url: '/api/v1/owners/vehicles',
+                headers: bearer(owner.accessToken),
+                payload,
+            });
+            expect(response.statusCode).toBeLessThan(500);
+        }
+        for (const url of [
+            '/api/v1/owners/vehicles/not-a-uuid',
+            '/api/v1/owners/vehicles/not-a-uuid/submit',
+            '/api/v1/owners/vehicles/not-a-uuid/blocks',
+            '/api/v1/admin/vehicles/not-a-uuid/approve',
+        ]) {
+            const response = await app.inject({
+                method: 'POST',
+                url,
+                headers: bearer(owner.accessToken),
+                payload: {},
+            });
+            expect(response.statusCode).toBeLessThan(500);
+        }
+    });
+
+    it('Phase3 state-machine traces cannot activate a draft without admin review', async () => {
+        const owner = body(await login()).data;
+        await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/me',
+            headers: bearer(owner.accessToken),
+            payload: { displayName: 'State Owner' },
+        });
+        const city = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO cities (name, state, slug, latitude, longitude) VALUES ('State City', 'Test', 'state-city', 20, 70) RETURNING id`,
+            )
+        ).rows[0];
+        const created = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(owner.accessToken),
+            payload: {
+                brand: 'HAP',
+                model: 'State',
+                registrationNumber: 'GJ STATE 1',
+                manufacturingYear: 2025,
+                seatingCapacity: 2,
+                color: 'Black',
+                dailyRate: '100.00',
+                latitude: 20,
+                longitude: 70,
+                instantBook: true,
+                commercialUse: false,
+                vehicleType: 'bike',
+                transmission: 'manual',
+                fuelType: 'petrol',
+                area: 'State',
+                cityId: city.id,
+            },
+        });
+        const vehicleId = created.json<{ data: { id: string } }>().data.id;
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')",
+            [owner.user.id],
+        );
+        const commands = [
+            'owner-active',
+            'owner-inactive',
+            'admin-approve',
+            'admin-reject',
+        ] as const;
+        let seed = 71;
+        for (let step = 0; step < 40; step++) {
+            seed = (seed * 1103515245 + 12345) >>> 0;
+            const command = commands[seed % commands.length];
+            if (command === 'owner-active' || command === 'owner-inactive')
+                await app.inject({
+                    method: 'PATCH',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/status`,
+                    headers: bearer(owner.accessToken),
+                    payload: {
+                        status:
+                            command === 'owner-active' ? 'active' : 'inactive',
+                    },
+                });
+            else
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/vehicles/${vehicleId}/${command === 'admin-approve' ? 'approve' : 'reject'}`,
+                    headers: bearer(owner.accessToken),
+                    payload:
+                        command === 'admin-reject' ? { reason: 'trace' } : {},
+                });
+            const row = (
+                await pool.query<{
+                    status: string;
+                    reviewed_by: string | null;
+                }>('SELECT status, reviewed_by FROM vehicles WHERE id=$1', [
+                    vehicleId,
+                ])
+            ).rows[0];
+            expect(row.status).not.toBe('active');
+            expect(row.reviewed_by).toBeNull();
+        }
+    });
+
+    it('Phase3 authorization matrix scopes owner data and restricts admin review', async () => {
+        const owner = body(await login()).data;
+        const other = await app
+            .get(AuthService)
+            .verifyOtp('+91', '9876543212', '543212');
+        const admin = await app
+            .get(AuthService)
+            .verifyOtp('+91', '9876543213', '543213');
+        await pool.query(
+            `INSERT INTO owner_profiles (user_id, display_name) VALUES ($1, 'Owner'), ($2, 'Other')`,
+            [owner.user.id, other.user.id],
+        );
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'owner'), ($2, 'owner'), ($3, 'platform_admin')",
+            [owner.user.id, other.user.id, admin.user.id],
+        );
+        const city = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO cities (name, state, slug, latitude, longitude) VALUES ('Matrix City', 'Test', 'matrix-city', 20, 70) RETURNING id`,
+            )
+        ).rows[0];
+        const vehicle = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO vehicles (owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, color, daily_rate, latitude, longitude, instant_book, commercial_use, vehicle_type, transmission, fuel_type, area, city_id) VALUES ($1, 'HAP', 'Matrix', 'GJ MATRIX 1', 2025, 2, 'Black', 100, 20, 70, true, false, 'bike', 'manual', 'petrol', 'Matrix', $2) RETURNING id`,
+                [owner.user.id, city.id],
+            )
+        ).rows[0];
+        const ownerRoute = `/api/v1/owners/vehicles/${vehicle.id}`;
+        for (const [headers, expected] of [
+            [{}, 401],
+            [bearer(other.accessToken), 404],
+            [bearer(owner.accessToken), 200],
+            [bearer(admin.accessToken), 403],
+        ] as const) {
+            expect(
+                (await app.inject({ method: 'GET', url: ownerRoute, headers }))
+                    .statusCode,
+            ).toBe(expected);
+        }
+        for (const [headers, expected] of [
+            [{}, 401],
+            [bearer(owner.accessToken), 403],
+            [bearer(other.accessToken), 403],
+            [bearer(admin.accessToken), 200],
+        ] as const) {
+            expect(
+                (
+                    await app.inject({
+                        method: 'GET',
+                        url: '/api/v1/admin/vehicles',
+                        headers,
+                    })
+                ).statusCode,
+            ).toBe(expected);
+        }
+    });
+
+    it('Phase1 role reads reflect revocation without trusting token claims', async () => {
+        const tokens = body(await login()).data;
+        const session = (
+            await pool.query<{ id: string }>('SELECT id FROM sessions')
+        ).rows[0];
+        const repository = app.get(SessionRepository);
+        expect((await repository.findActiveById(session.id))?.roles).toEqual([
+            'customer',
+        ]);
+        await pool.query('UPDATE user_roles SET revoked_at=now()');
+        expect((await repository.findActiveById(session.id))?.roles).toEqual(
+            [],
+        );
+        await login();
+        expect((await repository.findActiveById(session.id))?.roles).toEqual(
+            [],
+        );
+        expect(tokens.accessToken).toBeTruthy();
+    });
+
+    it('Phase1 concurrent default addresses preserve exactly one default', async () => {
+        const { user } = body(await login()).data;
+        const service = app.get(UsersAddressesService);
+        await Promise.all(
+            Array.from({ length: 20 }, (_, i) =>
+                service.create(user.id, {
+                    addressLine1: `Address ${i}`,
+                    city: 'Test',
+                    state: 'Test',
+                    postalCode: '12345',
+                    isDefault: true,
+                }),
+            ),
+        );
+        const addresses = await service.findByUserId(user.id);
+        expect(addresses).toHaveLength(20);
+        expect(addresses.filter((address) => address.isDefault)).toHaveLength(
+            1,
+        );
+    });
+
+    it('Phase1 document history permits replacement after rejection and expiry, with encrypted numbers', async () => {
+        const { user } = body(await login()).data;
+        const service = app.get(UsersDocumentsService);
+        for (let i = 0; i < 12; i++) {
+            const document = await service.create(user.id, {
+                documentType: 'driving_license',
+                storageKey: `uat/users/${user.id}/documents/${randomUUID()}`,
+                documentNumber: 'SECRET-LICENCE-123',
+                expiresAt: new Date(Date.now() + 86400000),
+            });
+            await expect(
+                service.create(user.id, {
+                    documentType: 'driving_license',
+                    storageKey: `uat/users/${user.id}/documents/${randomUUID()}`,
+                }),
+            ).rejects.toThrow('live document');
+            const stored = await pool.query<{ document_number: string }>(
+                'SELECT document_number FROM user_documents WHERE id=$1',
+                [document.id],
+            );
+            expect(stored.rows[0].document_number).not.toContain(
+                'SECRET-LICENCE-123',
+            );
+            expect(
+                (await service.findByUserId(user.id))[0].documentNumber,
+            ).toBe('SECRET-LICENCE-123');
+            if (i % 2)
+                await pool.query(
+                    "UPDATE user_documents SET expires_at=now()-interval '1 day' WHERE id=$1",
+                    [document.id],
+                );
+            else
+                await pool.query(
+                    "UPDATE user_documents SET status='rejected' WHERE id=$1",
+                    [document.id],
+                );
+        }
+        const { rows } = await pool.query<{ count: string }>(
+            "SELECT count(*) FROM user_documents WHERE status IN ('pending','under_review','verified')",
+        );
+        expect(Number(rows[0].count)).toBeLessThanOrEqual(1);
+        expect(await service.findByUserId(user.id)).toHaveLength(12);
+    });
+
+    it('Phase1 database enforces vehicle normalization, year limits and non-overlapping inventory', async () => {
+        const { user } = body(await login()).data;
+        await pool.query(
+            "INSERT INTO user_roles(user_id,role) VALUES ($1,'owner')",
+            [user.id],
+        );
+        await pool.query(
+            "INSERT INTO owner_profiles(user_id,display_name) VALUES ($1,'Test owner')",
+            [user.id],
+        );
+        const vehicle = randomUUID();
+        const insert = `INSERT INTO vehicles(id,owner_id,brand,model,registration_number,manufacturing_year,seating_capacity,color,daily_rate,vehicle_type,transmission,fuel_type,area)
+            VALUES ($1,$2,'Test','Test',$3,$4,2,'Blue',500,'bike','manual','petrol','Test')`;
+        await pool.query(insert, [vehicle, user.id, 'GJ01 AB1234', 1900]);
+        await expect(
+            pool.query(insert, [randomUUID(), user.id, 'gj01ab1234', 2020]),
+        ).rejects.toMatchObject({ code: '23505' });
+        for (const year of [1899, new Date().getUTCFullYear() + 2]) {
+            await expect(
+                pool.query(insert, [
+                    randomUUID(),
+                    user.id,
+                    randomUUID().slice(0, 20),
+                    year,
+                ]),
+            ).rejects.toMatchObject({ code: '23514' });
+        }
+        const nextYear = new Date().getUTCFullYear() + 1;
+        await pool.query(insert, [randomUUID(), user.id, 'NEXTYEAR', nextYear]);
+        const block = `INSERT INTO vehicle_availability_blocks(vehicle_id,created_by,starts_at,ends_at) VALUES ($1,$2,$3,$4)`;
+        await pool.query(block, [vehicle, user.id, '2030-01-01', '2030-01-03']);
+        await expect(
+            pool.query(block, [vehicle, user.id, '2030-01-02', '2030-01-04']),
+        ).rejects.toMatchObject({ code: '23P01' });
+        await pool.query(block, [vehicle, user.id, '2030-01-03', '2030-01-04']);
+        const booking = `INSERT INTO bookings(customer_id,vehicle_id,start_time,end_time,rental_amount,extras_amount,tax_amount,deposit_amount,total_amount,status)
+            VALUES ($1,$2,$3,$4,500,0,0,0,500,$5)`;
+        await pool.query(booking, [
+            user.id,
+            vehicle,
+            '2030-02-01',
+            '2030-02-03',
+            'confirmed',
+        ]);
+        await expect(
+            pool.query(booking, [
+                user.id,
+                vehicle,
+                '2030-02-02',
+                '2030-02-04',
+                'pending_owner_approval',
+            ]),
+        ).rejects.toMatchObject({ code: '23P01' });
+        await pool.query(booking, [
+            user.id,
+            vehicle,
+            '2030-02-02',
+            '2030-02-04',
+            'cancelled',
+        ]);
+    });
+
+    it('HAP-021 health verifies the real database', async () => {
+        const response = await app.inject({
+            method: 'GET',
+            url: '/health/ready',
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json<{ details: unknown }>().details).toEqual({
+            database: {
+                status: 'up',
+                responseTime: expect.any(Number) as unknown,
+            },
+        });
+        expect(response.headers['x-content-type-options']).toBe('nosniff');
+    });
+    it('HAP-001 every customer subroute requires a token and works with one', async () => {
+        const identity = body(await login()).data;
+        const routes = [
+            {
+                method: 'GET' as const,
+                url: '/api/v1/users/me/addresses',
+                status: 200,
+            },
+            {
+                method: 'POST' as const,
+                url: '/api/v1/users/me/addresses',
+                status: 201,
+                payload: {
+                    addressLine1: 'Test',
+                    city: 'Ahmedabad',
+                    state: 'Gujarat',
+                    postalCode: '380007',
+                },
+            },
+            {
+                method: 'GET' as const,
+                url: '/api/v1/users/me/documents',
+                status: 200,
+            },
+            {
+                method: 'POST' as const,
+                url: '/api/v1/users/me/documents',
+                status: 201,
+                payload: {
+                    documentType: 'identity',
+                    storageKey: `uat/users/${identity.user.id}/documents/${randomUUID()}`,
+                },
+            },
+            {
+                method: 'POST' as const,
+                url: '/api/v1/users/me/uploads',
+                status: 201,
+                payload: { purpose: 'document', contentType: 'image/jpeg' },
+            },
+            {
+                method: 'GET' as const,
+                url: '/api/v1/customers/bookings',
+                status: 200,
+            },
+        ];
+        const token = identity.accessToken;
+        for (const route of routes) {
+            const { status, ...request } = route;
+            expect((await app.inject(request)).statusCode).toBe(401);
+            expect(
+                (await app.inject({ ...request, headers: bearer(token) }))
+                    .statusCode,
+            ).toBe(status);
+        }
+    });
+    it('Phase2 rejects injected cross-user address and document ownership fields', async () => {
+        const first = body(await login()).data;
+        const second = await app
+            .get(AuthService)
+            .verifyOtp('+1', '4155552671', '552671');
+        const address = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/addresses',
+            headers: bearer(first.accessToken),
+            payload: {
+                addressLine1: 'Test',
+                city: 'Ahmedabad',
+                state: 'Gujarat',
+                postalCode: '380007',
+                userId: second.user.id,
+            },
+        });
+        expect(address.statusCode).toBe(422);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/users/me/addresses',
+                    headers: bearer(second.accessToken),
+                    payload: {
+                        addressLine1: 'Other user address',
+                        city: 'Ahmedabad',
+                        state: 'Gujarat',
+                        postalCode: '380007',
+                    },
+                })
+            ).statusCode,
+        ).toBe(201);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me/addresses',
+                    headers: bearer(first.accessToken),
+                })
+            ).json<{ data: unknown[] }>().data,
+        ).toEqual([]);
+        const document = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(first.accessToken),
+            payload: {
+                documentType: 'identity',
+                storageKey: `uat/users/${first.user.id}/documents/${randomUUID()}`,
+                userId: second.user.id,
+            },
+        });
+        expect(document.statusCode).toBe(422);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/users/${second.user.id}/documents`,
+                    headers: bearer(first.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+    });
+    it('HAP-002 static send calls no Twilio and first/repeat verification reports creation', async () => {
+        const send = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/send-otp',
+            payload: {
+                countryCode: '+91',
+                phoneNumber: phone.phoneNumber,
+                channel: 'sms',
+            },
+        });
+        expect(send.statusCode).toBe(200);
+        expect(send.json()).toEqual({
+            success: true,
+            message: 'OTP sent successfully',
+            data: null,
+        });
+        const first = await login();
+        expect(first.statusCode).toBe(200);
+        expect(body(first).data.isNewUser).toBe(true);
+        expect(body(await login()).data.isNewUser).toBe(false);
+        expect(twilioCalls).not.toHaveBeenCalled();
+        const counts = await pool.query<{ count: string }>(
+            'SELECT count(*) FROM users',
+        );
+        expect(counts.rows[0].count).toBe('1');
+    });
+    it('HAP-002 uses the same normalization for both phone formats', async () => {
+        const service = app.get(AuthService);
+        const first = await service.verifyOtp('+91', '98765 43210', '543210');
+        const second = await service.verifyOtp('+91', '9876543210', '543210');
+        expect(first.isNewUser).toBe(true);
+        expect(second.isNewUser).toBe(false);
+        expect(second.user).toEqual(first.user);
+    });
+    it('HAP-002 invalid DTOs and wrong codes cannot create users', async () => {
+        for (const code of ['123456', '12345', 'abc123']) {
+            const response = await app.inject({
+                method: 'POST',
+                url: '/api/v1/auth/verify-otp',
+                payload: { ...phone, code },
+            });
+            expect(response.statusCode).toBe(code === '123456' ? 401 : 422);
+        }
+        expect(
+            (await pool.query<{ count: string }>('SELECT count(*) FROM users'))
+                .rows[0].count,
+        ).toBe('0');
+    });
+    it('HAP-020 static verification keeps the five-attempt phone limit', async () => {
+        for (let i = 0; i < 5; i++) {
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: '/api/v1/auth/verify-otp',
+                        payload: { ...phone, code: '123456' },
+                    })
+                ).statusCode,
+            ).toBe(401);
+        }
+        expect((await login()).statusCode).toBe(429);
+    });
+    it('HAP-020 static sending keeps phone and IP limits', async () => {
+        const payload = {
+            countryCode: '+91',
+            phoneNumber: phone.phoneNumber,
+            channel: 'sms',
+        };
+        for (let i = 0; i < 3; i++)
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: '/api/v1/auth/send-otp',
+                        payload,
+                    })
+                ).statusCode,
+            ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/auth/send-otp',
+                    payload,
+                })
+            ).statusCode,
+        ).toBe(429);
+        await pool.query('TRUNCATE auth_rate_limits');
+        for (let i = 0; i < 10; i++)
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: '/api/v1/auth/send-otp',
+                        payload: {
+                            ...payload,
+                            phoneNumber: `98765432${String(i).padStart(2, '0')}`,
+                        },
+                    })
+                ).statusCode,
+            ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/auth/send-otp',
+                    payload,
+                })
+            ).statusCode,
+        ).toBe(429);
+    });
+    it('HAP-020 all auth requests share the IP budget, including invalid tokens', async () => {
+        for (let i = 0; i < 60; i++)
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: '/api/v1/auth/logout',
+                    })
+                ).statusCode,
+            ).toBe(401);
+        expect(
+            (await app.inject({ method: 'POST', url: '/api/v1/auth/logout' }))
+                .statusCode,
+        ).toBe(429);
+    });
+    it('HAP-020 atomic shared counters accept only three concurrent sends and expire', async () => {
+        const limits = app.get(AuthRateLimitsService);
+        const attempts = await Promise.allSettled(
+            Array.from({ length: 20 }, () =>
+                limits.consume('sendPhone', phone.phoneNumber),
+            ),
+        );
+        expect(
+            attempts.filter((attempt) => attempt.status === 'fulfilled'),
+        ).toHaveLength(3);
+        const rows = await pool.query<{ key: string }>(
+            'SELECT key FROM auth_rate_limits',
+        );
+        expect(rows.rows).toHaveLength(1);
+        expect(rows.rows[0].key).toMatch(/^[a-f0-9]{64}$/);
+        expect(rows.rows[0].key).not.toContain(phone.phoneNumber);
+        await pool.query(
+            "UPDATE auth_rate_limits SET expires_at = now() - interval '1 second'",
+        );
+        await expect(
+            limits.consume('sendPhone', phone.phoneNumber),
+        ).resolves.toBeUndefined();
+    });
+    it('HAP-004 session expiry matches refresh exp and expired/revoked sessions reject access', async () => {
+        const tokens = body(await login()).data;
+        const payload = app
+            .get(JwtService)
+            .decode<{ sid: string; exp: number }>(tokens.refreshToken);
+        const session = await app.get(SessionRepository).findById(payload.sid);
+        expect(session?.expiresAt.getTime()).toBe(payload.exp * 1000);
+        await pool.query(
+            "UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1",
+            [payload.sid],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/auth/refresh',
+                    payload: { refreshToken: tokens.refreshToken },
+                })
+            ).statusCode,
+        ).toBe(401);
+    });
+    it('HAP-006 same-second rotation changes the token and replay commits session revocation', async () => {
+        const tokens = body(await login()).data;
+        const refresh = () =>
+            app.inject({
+                method: 'POST',
+                url: '/api/v1/auth/refresh',
+                payload: { refreshToken: tokens.refreshToken },
+            });
+        const rotated = await refresh();
+        expect(rotated.statusCode).toBe(200);
+        expect(body(rotated).data.refreshToken).not.toBe(tokens.refreshToken);
+        expect((await refresh()).statusCode).toBe(401);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(body(rotated).data.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+        expect(
+            (
+                await pool.query<{ revoked_at: Date }>(
+                    'SELECT revoked_at FROM sessions',
+                )
+            ).rows[0].revoked_at,
+        ).not.toBeNull();
+    });
+    it('HAP-006 concurrent replay has one winner and revokes the session', async () => {
+        const tokens = body(await login()).data;
+        const service = app.get(AuthService);
+        const results = await Promise.allSettled([
+            service.refresh(tokens.refreshToken),
+            service.refresh(tokens.refreshToken),
+        ]);
+        expect(
+            results.filter((result) => result.status === 'fulfilled'),
+        ).toHaveLength(1);
+        expect(
+            (
+                await pool.query<{ revoked_at: Date }>(
+                    'SELECT revoked_at FROM sessions',
+                )
+            ).rows[0].revoked_at,
+        ).not.toBeNull();
+    });
+    it('suspended users cannot log in and their existing sessions stop working', async () => {
+        const tokens = body(await login()).data;
+        await pool.query("UPDATE users SET status = 'suspended'");
+        expect((await login()).statusCode).toBe(403);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM sessions',
+                )
+            ).rows[0].count,
+        ).toBe('1');
+    });
+    it('HAP-001 isolates user addresses and documents and rejects injected ownership', async () => {
+        const first = body(await login()).data;
+        const second = await app
+            .get(AuthService)
+            .verifyOtp('+1', '4155552671', '552671');
+        const address = {
+            addressLine1: 'Private',
+            city: 'Test',
+            state: 'Test',
+            postalCode: '12345',
+        };
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/users/me/addresses',
+                    headers: bearer(first.accessToken),
+                    payload: address,
+                })
+            ).statusCode,
+        ).toBe(201);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me/addresses',
+                    headers: bearer(second.accessToken),
+                })
+            ).json<{ data: unknown[] }>().data,
+        ).toEqual([]);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/users/me/addresses',
+                    headers: bearer(first.accessToken),
+                    payload: { ...address, customerId: randomUUID() },
+                })
+            ).statusCode,
+        ).toBe(422);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/users/me/documents',
+                    headers: bearer(first.accessToken),
+                    payload: {
+                        documentType: 'identity',
+                        storageKey: `uat/users/${first.user.id}/documents/${randomUUID()}`,
+                    },
+                })
+            ).statusCode,
+        ).toBe(201);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me/documents',
+                    headers: bearer(second.accessToken),
+                })
+            ).json<{ data: unknown[] }>().data,
+        ).toEqual([]);
+    });
+    it('HAP-010 issues uat document uploads and rejects another user before storage access', async () => {
+        const first = body(await login()).data;
+        const second = await app
+            .get(AuthService)
+            .verifyOtp('+1', '4155552671', '552671');
+        const upload = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/uploads',
+            headers: bearer(first.accessToken),
+            payload: { purpose: 'document', contentType: 'image/jpeg' },
+        });
+        expect(upload.statusCode).toBe(201);
+        const issued = upload.json<{
+            data: {
+                storageKey: string;
+                uploadUrl: string;
+                method: string;
+                headers: Record<string, string>;
+                expiresAt: string;
+                maxBytes: number;
+            };
+        }>().data;
+        expect(issued.storageKey).toMatch(
+            new RegExp(`^uat/users/${first.user.id}/documents/[0-9a-f-]{36}$`),
+        );
+        expect(issued.method).toBe('PUT');
+        expect(issued.headers).toEqual({
+            'Content-Type': 'image/jpeg',
+            'x-goog-if-generation-match': '0',
+            'x-goog-content-length-range': '1,10485760',
+        });
+        expect(Date.parse(issued.expiresAt)).toBeGreaterThan(Date.now());
+        expect(issued.maxBytes).toBe(10 * 1024 * 1024);
+        storageBucket.file.mockClear();
+        const otherUser = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(second.accessToken),
+            payload: {
+                documentType: 'identity',
+                storageKey: issued.storageKey,
+            },
+        });
+        expect(otherUser.statusCode).toBe(404);
+        expect(storageBucket.file).not.toHaveBeenCalled();
+        const submitted = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(first.accessToken),
+            payload: {
+                documentType: 'identity',
+                storageKey: issued.storageKey,
+            },
+        });
+        expect(submitted.statusCode).toBe(201);
+        const document = submitted.json<{ data: Record<string, unknown> }>()
+            .data;
+        expect(document.downloadUrl).toBe('https://storage.example.com/signed');
+        expect(document).not.toHaveProperty('storageKey');
+        expect(document).not.toHaveProperty('userId');
+        const listed = await app.inject({
+            method: 'GET',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(first.accessToken),
+        });
+        expect(listed.json<{ data: unknown[] }>().data).toEqual([document]);
+        const profile = await app.inject({
+            method: 'GET',
+            url: '/api/v1/users/me',
+            headers: bearer(first.accessToken),
+        });
+        expect(
+            profile.json<{ data: { documents: unknown[] } }>().data.documents,
+        ).toEqual([{ documentType: 'identity', status: 'pending' }]);
+    });
+    it('HAP-010 accepts owned profile upload keys and returns signed URLs in profile and auth', async () => {
+        const first = body(await login()).data;
+        const second = await app
+            .get(AuthService)
+            .verifyOtp('+1', '4155552671', '552671');
+        const upload = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/uploads',
+            headers: bearer(first.accessToken),
+            payload: { purpose: 'profile', contentType: 'image/jpeg' },
+        });
+        expect(upload.statusCode).toBe(201);
+        const { storageKey } = upload.json<{ data: { storageKey: string } }>()
+            .data;
+        expect(storageKey).toContain(`uat/users/${first.user.id}/profile/`);
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: '/api/v1/users/me',
+                    headers: bearer(second.accessToken),
+                    payload: { profilePicture: storageKey },
+                })
+            ).statusCode,
+        ).toBe(404);
+        const updated = await app.inject({
+            method: 'PATCH',
+            url: '/api/v1/users/me',
+            headers: bearer(first.accessToken),
+            payload: { profilePicture: storageKey },
+        });
+        expect(updated.statusCode).toBe(200);
+        expect(
+            updated.json<{ data: { user: { profilePicture: string } } }>().data
+                .user.profilePicture,
+        ).toBe('https://storage.example.com/signed');
+        const stored = await pool.query<{ profile_picture: string }>(
+            'SELECT profile_picture FROM users WHERE id=$1',
+            [first.user.id],
+        );
+        expect(stored.rows[0].profile_picture).toBe(storageKey);
+        const nextLogin = body(await login()).data;
+        expect(nextLogin.user.profilePicture).toBe(
+            'https://storage.example.com/signed',
+        );
+        const refreshed = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/refresh',
+            payload: { refreshToken: nextLogin.refreshToken },
+        });
+        expect(refreshed.statusCode).toBe(200);
+        expect(
+            refreshed.json<{ data: { user: { profilePicture: string } } }>()
+                .data.user.profilePicture,
+        ).toBe('https://storage.example.com/signed');
+    });
+    it('HAP-020 CORS allows only the configured origin', async () => {
+        const allowed = await app.inject({
+            method: 'GET',
+            url: '/health',
+            headers: { origin: 'https://app.example.com' },
+        });
+        const denied = await app.inject({
+            method: 'GET',
+            url: '/health',
+            headers: { origin: 'https://other.example.com' },
+        });
+        expect(allowed.headers['access-control-allow-origin']).toBe(
+            'https://app.example.com',
+        );
+        expect(denied.headers['access-control-allow-origin']).toBeUndefined();
+    });
+    it('HAP-005 token lifetime uses validated seconds', async () => {
+        const config = new ConfigService({
+            JWT_ACCESS_SECRET: 'a'.repeat(32),
+            JWT_REFRESH_SECRET: 'b'.repeat(32),
+            JWT_ACCESS_TTL_SECONDS: 60,
+            JWT_REFRESH_TTL_SECONDS: 120,
+        });
+        const tokens = await new TokenService(
+            new JwtService(),
+            config,
+        ).generateTokenPair(randomUUID(), randomUUID());
+        const access = new JwtService().decode<{ exp: number; iat: number }>(
+            tokens.accessToken,
+        );
+        const refresh = new JwtService().decode<{ exp: number; iat: number }>(
+            tokens.refreshToken,
+        );
+        expect(access.exp - access.iat).toBe(60);
+        expect(refresh.exp - refresh.iat).toBe(120);
+    });
+
+    it('Phase4 allows anonymous discovery and excludes inactive vehicles and precise location', async () => {
+        const ownerId = randomUUID();
+        const suspendedOwnerId = randomUUID();
+        const cityId = randomUUID();
+        const activeId = randomUUID();
+        await pool.query(
+            "INSERT INTO users (id, status) VALUES ($1, 'active'), ($2, 'suspended')",
+            [ownerId, suspendedOwnerId],
+        );
+        await pool.query(
+            "INSERT INTO owner_profiles (user_id, display_name) VALUES ($1, 'Active owner'), ($2, 'Suspended owner')",
+            [ownerId, suspendedOwnerId],
+        );
+        await pool.query(
+            "INSERT INTO cities (id, name, state, slug, latitude, longitude) VALUES ($1, 'Ahmedabad', 'Gujarat', 'ahmedabad', 23.0225, 72.5714)",
+            [cityId],
+        );
+        await pool.query(
+            `INSERT INTO vehicles (id, owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, vehicle_type, transmission, fuel_type, area, city_id, latitude, longitude)
+             VALUES ($1, $2, 'Hero', 'Splendor', 'GJ01AA0001', 2024, 2, 'active', 'Red', 500, 'bike', 'manual', 'petrol', 'Navrangpura', $3, 23.0225, 72.5714),
+                    ($4, $2, 'Honda', 'Activa', 'GJ01AA0002', 2024, 2, 'draft', 'Blue', 600, 'moped', 'automatic', 'petrol', 'Navrangpura', $3, NULL, NULL),
+                    ($5, $6, 'Tata', 'Nexon', 'GJ01AA0003', 2024, 5, 'active', 'White', 1500, 'car', 'automatic', 'electric', 'Navrangpura', $3, 23.0225, 72.5714)`,
+            [
+                activeId,
+                ownerId,
+                cityId,
+                randomUUID(),
+                randomUUID(),
+                suspendedOwnerId,
+            ],
+        );
+        const response = await app.inject({
+            method: 'GET',
+            url: '/api/v1/vehicles?cityId=' + cityId,
+        });
+        expect(response.statusCode).toBe(200);
+        const data = response.json<{
+            data: { vehicles: Array<Record<string, unknown>> };
+        }>().data;
+        expect(data.vehicles).toHaveLength(1);
+        expect(data.vehicles[0]).toMatchObject({
+            id: activeId,
+            area: 'Navrangpura',
+            city: { name: 'Ahmedabad' },
+        });
+        expect(data.vehicles[0]).not.toHaveProperty('latitude');
+        expect(data.vehicles[0]).not.toHaveProperty('longitude');
+        expect(data.vehicles[0]).not.toHaveProperty('ownerId');
+        const distance = await app.inject({
+            method: 'GET',
+            url: '/api/v1/vehicles?lat=23.0225&lng=72.5714&radiusKm=1',
+        });
+        expect(distance.statusCode).toBe(200);
+        expect(
+            distance.json<{
+                data: { vehicles: Array<{ distanceKm: number }> };
+            }>().data.vehicles[0].distanceKm,
+        ).toBeCloseTo(0, 6);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/vehicles?lat=23.02',
+                })
+            ).statusCode,
+        ).toBe(400);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/vehicles?cursor=tampered',
+                })
+            ).statusCode,
+        ).toBe(400);
+        for (const query of [
+            '?lat=x&lng=72',
+            '?radiusKm=-1',
+            '?sort=unexpected',
+            '?vehicleType=not-a-type',
+            '?minPrice=100&maxPrice=1',
+            '?startAt=not-a-date&endAt=also-not-a-date',
+            `?q=${'x'.repeat(100)}`,
+        ]) {
+            const fuzzed = await app.inject({
+                method: 'GET',
+                url: `/api/v1/vehicles${query}`,
+            });
+            expect(fuzzed.statusCode).toBeLessThan(500);
+        }
+    });
+});
+
+describe('HAP-002/HAP-020 production boot', () => {
+    it('boots with static OTP off and serves no Swagger in production', async () => {
+        const config = validateEnvironment({
+            ...process.env,
+            NODE_ENV: 'production',
+            STATIC_OTP_ENABLED: 'false',
+        });
+        const module = await Test.createTestingModule({ imports: [AppModule] })
+            .overrideProvider(ConfigService)
+            .useValue(new ConfigService(config))
+            .overrideProvider(FIREBASE_STORAGE)
+            .useValue({ file: jest.fn() })
+            .overrideProvider(TWILIO_CLIENT)
+            .useValue({ verify: { v2: { services: jest.fn() } } })
+            .compile();
+        const production = module.createNestApplication<NestFastifyApplication>(
+            new FastifyAdapter({ trustProxy: config.TRUST_PROXY }),
+        );
+        try {
+            await configureApp(production);
+            await production.init();
+            await production.getHttpAdapter().getInstance().ready();
+            expect(
+                production.get(ConfigService).get('STATIC_OTP_ENABLED'),
+            ).toBe(false);
+            expect(
+                (
+                    await production.inject({
+                        method: 'GET',
+                        url: '/health/ready',
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(
+                (await production.inject({ method: 'GET', url: '/api/docs' }))
+                    .statusCode,
+            ).toBe(404);
+        } finally {
+            await production.close();
+        }
     });
 });

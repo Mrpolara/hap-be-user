@@ -1,17 +1,22 @@
 import { Module } from '@nestjs/common';
-import { OwnerController } from './owners.controller';
-import { OwnerService } from './owners.service';
-import { OwnerDocumentsController } from './owners-documents/owners-documents.controller';
-import { OwnerDocumentsService } from './owners-documents/owners-documents.service';
-import { OwnerVehiclesController } from './owners-vehicles/owners-vehicles.controller';
-import { OwnerVehiclesService } from './owners-vehicles/owners-vehicles.service';
+import { DatabaseModule } from '@/database/database.module';
+
+import { OwnersController } from './owners.controller';
+import { OwnersRepository } from './owners.repository';
+import { OwnersService } from './owners.service';
+import { OwnersVehiclesController } from './owners-vehicles.controller';
+import { OwnersVehiclesService } from './owners-vehicles.service';
+import { FirebaseModule } from '@/integrations/firebase/firebase.module';
+import { OwnersVehiclesRepository } from './owners-vehicles.repository';
 
 @Module({
-    controllers: [
-        OwnerController,
-        OwnerDocumentsController,
-        OwnerVehiclesController,
+    controllers: [OwnersController, OwnersVehiclesController],
+    imports: [DatabaseModule, FirebaseModule],
+    providers: [
+        OwnersService,
+        OwnersRepository,
+        OwnersVehiclesService,
+        OwnersVehiclesRepository,
     ],
-    providers: [OwnerService, OwnerDocumentsService, OwnerVehiclesService],
 })
 export class OwnersModule {}

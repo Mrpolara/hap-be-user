@@ -2,36 +2,9 @@
 
 import { pgEnum } from 'drizzle-orm/pg-core';
 
-export const priceUnitEnum = pgEnum('price_unit', ['hour', 'day', 'ride']);
-
 export const vehicleTypeEnum = pgEnum('vehicle_type', ['moped', 'bike', 'car']);
 
 export const transmissionEnum = pgEnum('transmission', ['manual', 'automatic']);
-
-export const customerAccountStatusEnum = pgEnum('customer_account_status', [
-    'pending',
-    'active',
-    'suspended',
-]);
-
-export const customerKycStatusEnum = pgEnum('customer_kyc_status', [
-    'pending',
-    'under_review',
-    'verified',
-    'rejected',
-]);
-
-export const customerStatusEnum = pgEnum('customer_status', [
-    'pending',
-    'active',
-    'suspended',
-]);
-
-export const ownerStatusEnum = pgEnum('owner_status', [
-    'pending',
-    'active',
-    'suspended',
-]);
 
 export const verificationStatusEnum = pgEnum('verification_status', [
     'pending',
@@ -41,12 +14,14 @@ export const verificationStatusEnum = pgEnum('verification_status', [
 ]);
 
 export const bookingStatusEnum = pgEnum('booking_status', [
-    'available',
-    'pending',
+    'pending_payment',
+    'pending_owner_approval',
     'confirmed',
     'active',
     'completed',
+    'cancelled',
     'rejected',
+    'expired',
 ]);
 
 export const paymentStatusEnum = pgEnum('payment_status', [
@@ -72,6 +47,7 @@ export const documentTypeEnum = pgEnum('document_type', [
 ]);
 
 export const documentStatusEnum = pgEnum('document_status', [
+    'superseded',
     'pending',
     'under_review',
     'verified',
@@ -93,4 +69,18 @@ export const fuelTypeEnum = pgEnum('fuel_type', [
     'lpg',
     'electric',
     'hybrid',
+]);
+
+export const userStatusEnum = pgEnum('user_status', ['active', 'suspended']);
+export const userRoleEnum = pgEnum('user_role', [
+    'customer',
+    'owner',
+    'sub_admin',
+    'platform_admin',
+]);
+export const vehicleDocumentTypeEnum = pgEnum('vehicle_document_type', [
+    'rc',
+    'insurance',
+    'puc',
+    'commercial_permit',
 ]);

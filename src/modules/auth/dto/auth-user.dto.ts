@@ -1,5 +1,7 @@
 // src/modules/auth/dto/response/auth-user.dto.ts
 
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
+import type { User } from '@/database/types';
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
@@ -10,6 +12,28 @@ import { ApiProperty } from '@nestjs/swagger';
  * return to the client.
  */
 export class AuthUserResponseDto {
+    @ApiProperty({ format: 'uuid' })
+    id: string;
+
+    static from(
+        user: User,
+        profilePicture: string | null,
+    ): AuthUserResponseDto {
+        const phone = user.phoneE164
+            ? parsePhoneNumberFromString(user.phoneE164)
+            : undefined;
+        return {
+            id: user.id,
+            firstName: user.firstName,
+            lastName: user.lastName,
+            profilePicture,
+            language: user.language,
+            countryCode: phone ? `+${phone.countryCallingCode}` : null,
+            phoneNumber: phone?.nationalNumber ?? null,
+            email: user.email,
+        };
+    }
+
     /**
      * User's first name.
      */

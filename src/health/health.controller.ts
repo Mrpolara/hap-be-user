@@ -10,8 +10,10 @@ import {
 
 import { HealthResponseDto } from './dto/health-response.dto';
 import { HealthService } from './health.service';
+import { Public } from '@/modules/auth/decorators/public.decorator';
 
 @ApiTags('Health')
+@Public()
 @Controller({
     path: 'health',
     version: VERSION_NEUTRAL,

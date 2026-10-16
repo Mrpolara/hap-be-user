@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD CONSTRAINT "users_language_check" CHECK ("users"."language" IS NULL OR "users"."language" IN ('en', 'hi', 'gu'));

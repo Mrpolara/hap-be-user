@@ -1,15 +1,22 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { OwnerService } from './owners.service';
+import { DRIZZLE_DB } from '@/database/database.constants';
 
-describe('OwnerService', () => {
-    let service: OwnerService;
+import { OwnersRepository } from './owners.repository';
+import { OwnersService } from './owners.service';
+
+describe('OwnersService', () => {
+    let service: OwnersService;
 
     beforeEach(async () => {
         const module: TestingModule = await Test.createTestingModule({
-            providers: [OwnerService],
+            providers: [
+                OwnersService,
+                { provide: DRIZZLE_DB, useValue: {} },
+                { provide: OwnersRepository, useValue: {} },
+            ],
         }).compile();
 
-        service = module.get<OwnerService>(OwnerService);
+        service = module.get<OwnersService>(OwnersService);
     });
 
     it('should be defined', () => {

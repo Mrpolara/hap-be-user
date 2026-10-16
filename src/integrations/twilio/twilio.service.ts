@@ -5,10 +5,14 @@ import {
     HttpStatus,
     Inject,
     Injectable,
+    OnModuleInit,
     InternalServerErrorException,
     UnauthorizedException,
 } from '@nestjs/common';
 import twilio from 'twilio';
+import { timingSafeEqual } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { TWILIO_CLIENT, TwilioVerifyChannel } from './twilio.constants';
 import { twilioConfig } from './twilio.config';
@@ -23,14 +27,23 @@ import type { ConfigType } from '@nestjs/config';
  * verification codes through the configured Twilio Verify service.
  */
 @Injectable()
-export class TwilioService {
+export class TwilioService implements OnModuleInit {
     constructor(
         @Inject(TWILIO_CLIENT)
         private readonly client: ReturnType<typeof twilio>,
 
         @Inject(twilioConfig.KEY)
         private readonly config: ConfigType<typeof twilioConfig>,
+        private readonly configService: ConfigService,
+        @InjectPinoLogger(TwilioService.name)
+        private readonly logger: PinoLogger,
     ) {}
+
+    onModuleInit(): void {
+        if (this.configService.getOrThrow<boolean>('STATIC_OTP_ENABLED')) {
+            this.logger.warn('Static OTP mode is ON. Never use in production.');
+        }
+    }
 
     /**
      * Sends a verification code to a phone number.
@@ -49,10 +62,10 @@ export class TwilioService {
         if (!this.config.verifyServiceSid)
             throw new Error('Twilio environment variable not found');
 
-        if (this.config.twilioEnv === 'development')
+        if (this.configService.getOrThrow<boolean>('STATIC_OTP_ENABLED'))
             return {
                 sid: '',
-                status: '',
+                status: 'pending',
             };
 
         try {
@@ -103,11 +116,20 @@ export class TwilioService {
         if (!this.config.verifyServiceSid)
             throw new Error('Twilio environment variable not found');
 
-        if (
-            this.config.twilioEnv === 'development' &&
-            code === this.config.twilioDevOtp
-        )
+        if (this.configService.getOrThrow<boolean>('STATIC_OTP_ENABLED')) {
+            const digits = phoneE164.replace(/^\+/, '');
+            const expected = Buffer.from(digits.slice(-6));
+            const submitted = Buffer.from(code);
+            if (
+                !/^\+[1-9]\d{5,14}$/.test(phoneE164) ||
+                !/^\d{6}$/.test(code) ||
+                submitted.length !== expected.length ||
+                !timingSafeEqual(submitted, expected)
+            ) {
+                throw new UnauthorizedException('Invalid or expired OTP');
+            }
             return { sid: '', status: 'approved' };
+        }
 
         try {
             const verification = await this.client.verify.v2

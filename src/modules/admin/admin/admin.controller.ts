@@ -1,0 +1,54 @@
+import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+
+import type { AuthenticatedUser } from '@/modules/auth/auth.types';
+import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
+import { Roles } from '@/modules/auth/decorators/roles.decorator';
+
+import { ReviewUserDocumentRequestDto } from '../dto/review-user-document.request.dto';
+import { AdminService } from './admin.service';
+
+@ApiTags('Admin')
+@ApiBearerAuth()
+@Roles('platform_admin')
+@Controller({ path: 'admin/documents', version: '1' })
+export class AdminController {
+    constructor(private readonly adminService: AdminService) {}
+
+    @Post(':id/verify')
+    @ApiOkResponse()
+    async verify(
+        @CurrentUser() actor: AuthenticatedUser,
+        @Param('id', new ParseUUIDPipe()) documentId: string,
+    ) {
+        return {
+            success: true,
+            message: 'User document verified successfully',
+            data: await this.adminService.reviewDocument(
+                actor.userId,
+                documentId,
+                'verified',
+                null,
+            ),
+        };
+    }
+
+    @Post(':id/reject')
+    @ApiOkResponse()
+    async reject(
+        @CurrentUser() actor: AuthenticatedUser,
+        @Param('id', new ParseUUIDPipe()) documentId: string,
+        @Body() body: ReviewUserDocumentRequestDto,
+    ) {
+        return {
+            success: true,
+            message: 'User document rejected successfully',
+            data: await this.adminService.reviewDocument(
+                actor.userId,
+                documentId,
+                'rejected',
+                body.reason ?? null,
+            ),
+        };
+    }
+}

@@ -2,12 +2,10 @@
 
 export * from './enums';
 export * from './users';
-export * from './customers-addresses';
-export * from './customers-documents';
-export * from './customers';
+export * from './user-addresses';
+export * from './user-documents';
 export * from './master-features';
-export * from './owner-documents';
-export * from './owners';
+export * from './owner-profiles';
 export * from './payout-items';
 export * from './payouts';
 export * from './payments';

@@ -2,6 +2,7 @@
 
 import {
     BadRequestException,
+    ForbiddenException,
     Inject,
     Injectable,
     UnauthorizedException,
@@ -9,12 +10,11 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 
-import { FirebaseService } from '@/integrations/firebase/firebase.service';
 import { TwilioService } from '@/integrations/twilio/twilio.service';
 import { UsersService } from '@/modules/users/users.service';
-import { CustomersService } from '@/modules/customers/customers.service';
 
 import { SessionRepository } from './session.repository';
+import { AuthRateLimitsService } from './auth-rate-limits.service';
 import { TokenService } from './token.service';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
@@ -45,12 +45,11 @@ export class AuthService {
     constructor(
         @Inject(DRIZZLE_DB)
         private readonly db: DrizzleDb,
-        private readonly firebaseService: FirebaseService,
         private readonly twilioService: TwilioService,
         private readonly usersService: UsersService,
-        private readonly customersService: CustomersService,
         private readonly sessionRepository: SessionRepository,
         private readonly tokenService: TokenService,
+        private readonly rateLimits: AuthRateLimitsService,
     ) {}
 
     /**
@@ -115,6 +114,8 @@ export class AuthService {
         userId: string,
         db: DrizzleDbOrTx = this.db,
     ): Promise<TokenPair & { sessionId: string }> {
+        if (await this.usersService.isSuspended(userId, db))
+            throw new ForbiddenException('User is suspended');
         const sessionId = randomUUID();
 
         const tokenPair: TokenPair = await this.tokenService.generateTokenPair(
@@ -126,8 +127,9 @@ export class AuthService {
             .update(tokenPair.refreshToken)
             .digest('hex');
 
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 30);
+        const expiresAt = this.tokenService.getRefreshTokenExpiresAt(
+            tokenPair.refreshToken,
+        );
 
         await this.sessionRepository.createSession(
             {
@@ -151,7 +153,6 @@ export class AuthService {
      * @param sessionId Session ID to revoke.
      */
     async logout(sessionId: string): Promise<void> {
-        console.log('sessionId ----->', sessionId);
         await this.sessionRepository.revokeSession(sessionId);
     }
 
@@ -179,6 +180,7 @@ export class AuthService {
     ): Promise<void> {
         const phone = this.normalizePhone(countryCode, phoneNumber);
 
+        await this.rateLimits.consume('sendPhone', phone.phoneE164);
         await this.twilioService.sendVerification(phone.phoneE164, channel);
     }
 
@@ -203,6 +205,7 @@ export class AuthService {
     ): Promise<OtpVerificationResult> {
         const phone = this.normalizePhone(countryCode, phoneNumber);
 
+        await this.rateLimits.consume('verifyPhone', phone.phoneE164);
         const verification = await this.twilioService.verifyCode(
             phone.phoneE164,
             code,
@@ -212,77 +215,21 @@ export class AuthService {
             throw new UnauthorizedException('Invalid or expired OTP');
 
         return this.db.transaction(async (tx) => {
-            const user = await this.usersService.findOrCreateByPhone(phone, tx);
-
-            const customer = await this.customersService.findOrCreateProfile(
-                user.id,
-                tx,
-            );
+            const { user, created } =
+                await this.usersService.findOrCreateByPhone(phone, tx);
 
             const { accessToken, refreshToken } =
                 await this.createAuthenticatedSession(user.id, tx);
 
             return {
-                user: {
-                    firstName: user.firstName,
-                    lastName: user.lastName,
-                    profilePicture: user.profilePicture,
-                    language: user.language,
-                    countryCode: user.countryCode,
-                    phoneNumber: user.phoneNumber,
-                    email: user.email,
-                },
-                customer: {
-                    customerStatus: customer.accountStatus,
-                    verification: {
-                        isPhone: user?.phoneE164 ? true : false,
-                        isEmail: user?.email ? true : false,
-                        kyc: {
-                            kycStatus: customer.kycStatus,
-                            documents: [],
-                        },
-                    },
-                },
+                isNewUser: created,
+                user: await this.usersService.toResponse(user),
+                roles: await this.usersService.findRoles(user.id, tx),
+                isOnboarded: Boolean(user.firstName),
                 accessToken,
                 refreshToken,
             };
         });
-    }
-
-    /**
-     * Authenticates a user using a Firebase ID token.
-     *
-     * Firebase is used to verify the external identity. The verified
-     * Firebase email is then used to locate the corresponding HAP user.
-     * HAP creates and manages its own authenticated session and JWTs.
-     *
-     * @param idToken Firebase-issued ID token.
-     * @returns Authenticated user information and token pair.
-     * @throws UnauthorizedException When Firebase authentication fails
-     * or no HAP user exists for the verified email address.
-     */
-    async authenticate(idToken: string): Promise<AuthenticateResult> {
-        const firebaseUser = await this.firebaseService.verifyIdToken(idToken);
-
-        if (!firebaseUser.email)
-            throw new UnauthorizedException(
-                'Firebase account does not have a verified email address',
-            );
-
-        const user = await this.usersService.findByEmail(firebaseUser.email);
-
-        if (!user)
-            throw new UnauthorizedException(
-                'Please first registered with us via phone number',
-            );
-
-        const newSession = await this.createAuthenticatedSession(user.id);
-
-        return {
-            user,
-            accessToken: newSession.accessToken,
-            refreshToken: newSession.refreshToken,
-        };
     }
 
     /**
@@ -314,6 +261,12 @@ export class AuthService {
         if (!session || session.userId !== payload.sub)
             throw new UnauthorizedException('Session is invalid or revoked');
 
+        const user = await this.usersService.findById(payload.sub);
+
+        if (!user) throw new UnauthorizedException('User not found');
+
+        // A storage signing failure must leave the current refresh token valid.
+        const userResponse = await this.usersService.toResponse(user);
         const currentRefreshTokenHash = this.hashToken(refreshToken);
 
         const tokenPair = await this.tokenService.generateTokenPair(
@@ -327,6 +280,7 @@ export class AuthService {
             payload.sid,
             currentRefreshTokenHash,
             newRefreshTokenHash,
+            this.tokenService.getRefreshTokenExpiresAt(tokenPair.refreshToken),
         );
 
         if (!rotatedSession)
@@ -334,12 +288,8 @@ export class AuthService {
                 'Refresh token has already been used',
             );
 
-        const user = await this.usersService.findById(payload.sub);
-
-        if (!user) throw new UnauthorizedException('User not found');
-
         return {
-            user,
+            user: userResponse,
             accessToken: tokenPair.accessToken,
             refreshToken: tokenPair.refreshToken,
         };

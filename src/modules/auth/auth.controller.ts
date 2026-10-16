@@ -7,6 +7,7 @@ import {
     HttpStatus,
     Post,
     UseGuards,
+    SetMetadata,
 } from '@nestjs/common';
 import {
     ApiBadRequestResponse,
@@ -21,14 +22,13 @@ import {
 import { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 import { AuthService } from './auth.service';
 
-import { AuthenticateDto } from './dto/request/authenticate.request.dto';
 import { RefreshTokenDto } from './dto/request/refresh-token.request.dto';
 import { SendOtpDto } from './dto/request/send-otp.request.dto';
 import { VerifyOtpDto } from './dto/request/verify-otp.request.dto';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
-import { AuthenticateResponseDto } from './dto/response/authenticate.response.dto';
+import { Public } from './decorators/public.decorator';
 import { LogoutAllResponseDto } from './dto/response/logout-all.response.dto';
 import { LogoutResponseDto } from './dto/response/logout.response.dto';
 import { RefreshTokenResponseDto } from './dto/response/refresh-token.response.dto';
@@ -47,12 +47,12 @@ import type {
  *
  * Supported authentication flows:
  * - Phone OTP authentication through SMS or WhatsApp.
- * - Firebase-based authentication.
  * - Access-token refresh.
  * - Current-session logout.
  * - Logout from all active sessions.
  */
 @ApiTags('Auth')
+@SetMetadata('authRateLimited', true)
 @Controller({
     path: 'auth',
     version: '1',
@@ -67,6 +67,8 @@ export class AuthController {
      * @returns Successful response with no data.
      */
     @Post('send-otp')
+    @SetMetadata('authSendOtp', true)
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Send OTP',
@@ -101,6 +103,7 @@ export class AuthController {
      * @returns Authenticated user information and token pair.
      */
     @Post('verify-otp')
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Verify OTP',
@@ -134,45 +137,13 @@ export class AuthController {
     }
 
     /**
-     * Authenticates a user using a Firebase ID token.
-     *
-     * @param body Firebase authentication token.
-     * @returns Authenticated user information and token pair.
-     */
-    @Post('authenticate')
-    @HttpCode(HttpStatus.OK)
-    @ApiOperation({
-        summary: 'Authenticate with Firebase',
-        description:
-            'Verifies the Firebase ID token, resolves the HAP user by the verified Firebase email, and creates an authenticated HAP session.',
-    })
-    @ApiOkResponse({
-        description: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
-        type: AuthenticateResponseDto,
-    })
-    @ApiUnauthorizedResponse({
-        description:
-            'Invalid or expired Firebase ID token, missing verified email, or HAP user not found.',
-    })
-    async authenticate(
-        @Body() body: AuthenticateDto,
-    ): Promise<AuthApiResponse<AuthenticateResult>> {
-        const result = await this.authService.authenticate(body.idToken);
-
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
-            data: result,
-        };
-    }
-
-    /**
      * Rotates the current refresh token and returns a new token pair.
      *
      * @param body Refresh token used to create a new token pair.
      * @returns Authenticated user information and rotated token pair.
      */
     @Post('refresh')
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Refresh access token',

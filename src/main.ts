@@ -1,44 +1,22 @@
 // src/main.ts
 
 import './instrumentation';
-import { VersioningType } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
-import { Logger } from 'nestjs-pino';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-
-import { AppModule } from './app.module';
-
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
+import { validateEnvironment } from './config/env.validation';
 
 async function bootstrap() {
+    const config = validateEnvironment(process.env);
     const app = await NestFactory.create<NestFastifyApplication>(
         AppModule,
-        new FastifyAdapter(),
+        new FastifyAdapter({ trustProxy: config.TRUST_PROXY }),
         { bufferLogs: true },
     );
-
-    const configService = app.get(ConfigService);
-    const appPort = configService.getOrThrow<number>('PORT');
-    const appHost = configService.getOrThrow<string>('APP_HOST');
-
-    app.useLogger(app.get(Logger));
-    app.enableShutdownHooks();
-    app.setGlobalPrefix('api', { exclude: ['/health', '/health/{*path}'] });
-    app.enableVersioning({ type: VersioningType.URI });
-
-    const swaggerConfig = new DocumentBuilder()
-        .setVersion('1.0')
-        .addBearerAuth()
-        .build();
-    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
-
-    SwaggerModule.setup('docs', app, swaggerDocument, {
-        useGlobalPrefix: true,
-    });
-
-    await app.listen(appPort, appHost);
+    await configureApp(app);
+    await app.listen(config.PORT, config.APP_HOST);
 }
 
 void bootstrap();

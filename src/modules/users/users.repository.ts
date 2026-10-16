@@ -1,10 +1,10 @@
 // src/modules/users/users.repository.ts
 
 import { Inject, Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
-import { users } from '@/database/schema';
+import { users, userRoles } from '@/database/schema';
 
 import type {
     DrizzleDb,
@@ -24,6 +24,24 @@ export class UsersRepository {
         @Inject(DRIZZLE_DB)
         private readonly db: DrizzleDb,
     ) {}
+
+    async isSuspended(
+        userId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<boolean> {
+        const user = await this.findById(userId, db);
+        return !user || user.status !== 'active' || user.deletedAt !== null;
+    }
+
+    async findRoles(userId: string, db: DrizzleDbOrTx = this.db) {
+        const rows = await db
+            .select({ role: userRoles.role })
+            .from(userRoles)
+            .where(
+                and(eq(userRoles.userId, userId), isNull(userRoles.revokedAt)),
+            );
+        return rows.map((row) => row.role);
+    }
 
     /**
      * Finds a user by their unique identifier.
@@ -53,7 +71,7 @@ export class UsersRepository {
         db: DrizzleDbOrTx = this.db,
     ): Promise<User | undefined> {
         return db.query.users.findFirst({
-            where: eq(users.email, email),
+            where: sql`lower(${users.email}) = lower(${email})`,
         });
     }
 
@@ -113,7 +131,7 @@ export class UsersRepository {
                 ...data,
                 updatedAt: new Date(),
             })
-            .where(eq(users.id, userId))
+            .where(and(eq(users.id, userId), isNull(users.deletedAt)))
             .returning();
 
         return user;
@@ -138,13 +156,11 @@ export class UsersRepository {
             phoneE164: string;
         },
         db: DrizzleDbOrTx = this.db,
-    ): Promise<User> {
+    ): Promise<{ user: User; created: boolean }> {
         const [createdUser] = await db
             .insert(users)
             .values({
-                language: null,
-                countryCode: phone.countryCode,
-                phoneNumber: phone.phoneNumber,
+                phoneVerifiedAt: new Date(),
                 phoneE164: phone.phoneE164,
             })
             .onConflictDoNothing({
@@ -152,12 +168,17 @@ export class UsersRepository {
             })
             .returning();
 
-        if (createdUser) return createdUser;
+        if (createdUser) {
+            await db
+                .insert(userRoles)
+                .values({ userId: createdUser.id, role: 'customer' });
+            return { user: createdUser, created: true };
+        }
 
         const existingUser = await this.findByPhoneE164(phone.phoneE164, db);
 
         if (!existingUser) throw new Error('Failed to create or retrieve user');
 
-        return existingUser;
+        return { user: existingUser, created: false };
     }
 }

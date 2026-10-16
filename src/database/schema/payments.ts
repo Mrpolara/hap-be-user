@@ -1,6 +1,7 @@
 // src/database/schema/payments.ts
 
 import {
+    char,
     index,
     numeric,
     pgTable,
@@ -24,6 +25,9 @@ export const payments = pgTable(
                 onDelete: 'restrict',
             }),
 
+        currency: char('currency', { length: 3 }).default('INR').notNull(),
+        idempotencyKey: varchar('idempotency_key', { length: 255 }).notNull(),
+        failureCode: varchar('failure_code', { length: 100 }),
         provider: varchar('provider', {
             length: 50,
         }).notNull(),
@@ -53,12 +57,15 @@ export const payments = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [
         index('payments_booking_id_idx').on(table.bookingId),
+        uniqueIndex('payments_idempotency_key_idx').on(table.idempotencyKey),
 
         uniqueIndex('payments_provider_payment_id_idx').on(
+            table.provider,
             table.providerPaymentId,
         ),
     ],

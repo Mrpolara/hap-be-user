@@ -2,7 +2,7 @@
 
 import { index, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
-import { documentStatusEnum, documentTypeEnum } from './enums';
+import { documentStatusEnum, vehicleDocumentTypeEnum } from './enums';
 
 import { vehicles } from './vehicles';
 
@@ -17,7 +17,7 @@ export const vehicleDocuments = pgTable(
                 onDelete: 'cascade',
             }),
 
-        documentType: documentTypeEnum('document_type').notNull(),
+        documentType: vehicleDocumentTypeEnum('document_type').notNull(),
 
         documentNumber: varchar('document_number', {
             length: 100,
@@ -55,6 +55,7 @@ export const vehicleDocuments = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [index('vehicle_documents_vehicle_id_idx').on(table.vehicleId)],

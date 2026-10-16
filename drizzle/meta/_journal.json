@@ -5,36 +5,57 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1788161117717,
-      "tag": "0000_colossal_maelstrom",
+      "when": 1791832600072,
+      "tag": "0000_fresh_normalized_baseline",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "7",
-      "when": 1789494061148,
-      "tag": "0001_useful_gateway",
+      "when": 1791832601031,
+      "tag": "0001_normalized_constraints",
       "breakpoints": true
     },
     {
       "idx": 2,
       "version": "7",
-      "when": 1790108672905,
-      "tag": "0002_confused_tony_stark",
+      "when": 1791907471883,
+      "tag": "0002_talented_sugar_man",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "7",
-      "when": 1791033150315,
-      "tag": "0003_futuristic_moondragon",
+      "when": 1791908619467,
+      "tag": "0003_smiling_firelord",
       "breakpoints": true
     },
     {
       "idx": 4,
       "version": "7",
-      "when": 1791057876905,
-      "tag": "0004_ordinary_maddog",
+      "when": 1791909832492,
+      "tag": "0004_vehicle_lifecycle_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1791986901303,
+      "tag": "0005_discovery_extensions",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1791986952245,
+      "tag": "0006_vehicle_reviews",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1791996455673,
+      "tag": "0007_booking_tax_foundations",
       "breakpoints": true
     }
   ]

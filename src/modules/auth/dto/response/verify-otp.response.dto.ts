@@ -3,12 +3,19 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
-import { CustomerUserProfileDto } from '@/modules/customers/dto/customers-profile.dto';
+import { userRoleEnum } from '@/database/schema';
+import type { UserRole } from '@/database/types';
 
 /**
  * Response data returned after successful OTP verification.
  */
 export class VerifyOtpResponseDataDto {
+    @ApiProperty({
+        description: 'True only when this request created the user.',
+        example: true,
+    })
+    isNewUser: boolean;
+
     /**
      * Authenticated HAP user.
      */
@@ -22,10 +29,14 @@ export class VerifyOtpResponseDataDto {
      * Authenticated customer profile.
      */
     @ApiProperty({
-        description: 'Authenticated customer profile.',
-        type: CustomerUserProfileDto,
+        description: 'Current roles from the database.',
+        enum: userRoleEnum.enumValues,
+        isArray: true,
     })
-    customer: CustomerUserProfileDto;
+    roles: UserRole[];
+
+    @ApiProperty({ description: 'Whether first name has been supplied.' })
+    isOnboarded: boolean;
 
     /**
      * JWT access token used to authenticate API requests.

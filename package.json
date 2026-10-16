@@ -20,13 +20,21 @@
         "start:prod": "node dist/src/main",
         "lint": "eslint \"{src,test}/**/*.ts\"",
         "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
-        "test": "jest",
-        "test:watch": "jest --watch",
-        "test:cov": "jest --coverage",
-        "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-        "test:e2e": "jest --config ./test/jest-e2e.json"
+        "test": "node --env-file-if-exists=.env --experimental-vm-modules node_modules/jest/bin/jest.js",
+        "test:watch": "npm run test -- --watch",
+        "test:cov": "npm run test -- --coverage",
+        "test:debug": "node --experimental-vm-modules --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
+        "test:e2e": "npm run test -- --config ./test/jest-e2e.json",
+        "migrate": "node --env-file-if-exists=.env dist/scripts/migrate.js",
+        "schema:check": "node --env-file-if-exists=.env dist/scripts/check-schema.js",
+        "seed:admin": "node --env-file-if-exists=.env dist/scripts/seed-admin.js",
+        "seed:discovery-perf": "node --env-file-if-exists=.env dist/scripts/seed-discovery-performance.js",
+        "test:discovery-perf": "node --env-file-if-exists=.env dist/scripts/discovery-load-test.js",
+        "expire:booking-holds": "node --env-file-if-exists=.env dist/scripts/expire-booking-holds.js",
+        "seed:india-tax-rule": "node --env-file-if-exists=.env dist/scripts/seed-india-tax-rule.js"
     },
     "dependencies": {
+        "@fastify/helmet": "^13.1.2",
         "@fastify/static": "^10.1.4",
         "@keyv/redis": "^5.1.6",
         "@nestjs/cache-manager": "^12.0.0",
@@ -110,7 +118,10 @@
             "**/*.(t|j)s"
         ],
         "coverageDirectory": "../coverage",
-        "testEnvironment": "node"
+        "testEnvironment": "node",
+        "moduleNameMapper": {
+            "^@/(.*)$": "<rootDir>/$1"
+        }
     },
     "allowScripts": {
         "argon2@0.45.1": true,

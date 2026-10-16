@@ -1,0 +1,38 @@
+import { sql } from 'drizzle-orm';
+import {
+    pgTable,
+    uuid,
+    varchar,
+    numeric,
+    boolean,
+    uniqueIndex,
+    check,
+} from 'drizzle-orm/pg-core';
+export const cities = pgTable(
+    'cities',
+    {
+        id: uuid('id').defaultRandom().primaryKey(),
+        name: varchar('name', { length: 100 }).notNull(),
+        state: varchar('state', { length: 100 }).notNull(),
+        country: varchar('country', { length: 100 }).default('India').notNull(),
+        slug: varchar('slug', { length: 150 }).notNull(),
+        latitude: numeric('latitude', { precision: 9, scale: 6 }).notNull(),
+        longitude: numeric('longitude', { precision: 9, scale: 6 }).notNull(),
+        isActive: boolean('is_active').default(true).notNull(),
+    },
+    (table) => [
+        uniqueIndex('cities_slug_idx').on(table.slug),
+        uniqueIndex('cities_name_state_idx').on(
+            sql`lower(${table.name})`,
+            table.state,
+        ),
+        check(
+            'cities_latitude_check',
+            sql`${table.latitude} BETWEEN -90 AND 90`,
+        ),
+        check(
+            'cities_longitude_check',
+            sql`${table.longitude} BETWEEN -180 AND 180`,
+        ),
+    ],
+);

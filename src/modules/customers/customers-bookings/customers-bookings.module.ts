@@ -2,7 +2,6 @@
 
 import { Module } from '@nestjs/common';
 
-import { CustomersRepository } from '@/modules/customers/customers.repository';
 import { DatabaseModule } from '@/database/database.module';
 
 import { CustomersBookingsController } from './customers-bookings.controller';
@@ -17,11 +16,7 @@ import { CustomersBookingsService } from './customers-bookings.service';
  */
 @Module({
     imports: [DatabaseModule],
-    providers: [
-        CustomersRepository,
-        CustomersBookingsRepository,
-        CustomersBookingsService,
-    ],
+    providers: [CustomersBookingsRepository, CustomersBookingsService],
     controllers: [CustomersBookingsController],
     exports: [CustomersBookingsService],
 })

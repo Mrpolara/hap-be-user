@@ -1,15 +1,15 @@
 // src/modules/auth/session.repository.ts
 
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
-import { sessions } from '@/database/schema';
-import type { NewSession, Session } from '@/database/types';
+import { sessions, users, userRoles } from '@/database/schema';
+import type { NewSession, Session, UserRole } from '@/database/types';
 
 /**
  * Handles database operations for authentication sessions.
@@ -57,7 +57,7 @@ export class SessionRepository {
     }
 
     /**
-     * Finds a session only when it has not been revoked.
+     * Finds an unexpired session that has not been revoked.
      *
      * @param sessionId Session ID to search for.
      * @param db Database connection or transaction.
@@ -66,17 +66,41 @@ export class SessionRepository {
     async findActiveById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
-    ): Promise<Session | undefined> {
-        return db.query.sessions.findFirst({
-            where: and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)),
-        });
+    ): Promise<(Session & { roles: UserRole[] }) | undefined> {
+        const [result] = await db
+            .select({
+                session: sessions,
+                roles: sql<
+                    UserRole[]
+                >`coalesce(json_agg(${userRoles.role}) FILTER (WHERE ${userRoles.role} IS NOT NULL), '[]'::json)`,
+            })
+            .from(sessions)
+            .innerJoin(users, eq(users.id, sessions.userId))
+            .leftJoin(
+                userRoles,
+                and(
+                    eq(userRoles.userId, users.id),
+                    isNull(userRoles.revokedAt),
+                ),
+            )
+            .where(
+                and(
+                    eq(sessions.id, sessionId),
+                    isNull(sessions.revokedAt),
+                    gt(sessions.expiresAt, sql`now()`),
+                    eq(users.status, 'active'),
+                    isNull(users.deletedAt),
+                ),
+            )
+            .groupBy(sessions.id);
+        return result ? { ...result.session, roles: result.roles } : undefined;
     }
 
     /**
      * Rotates the refresh-token hash for an active session.
      *
      * The current hash is included in the update condition so that
-     * an already-used refresh token cannot successfully rotate again.
+     * an already-used refresh token revokes the session atomically.
      *
      * @param sessionId Session ID to update.
      * @param currentRefreshTokenHash Existing refresh-token hash.
@@ -88,25 +112,41 @@ export class SessionRepository {
         sessionId: string,
         currentRefreshTokenHash: string,
         newRefreshTokenHash: string,
+        expiresAt: Date,
         db: DrizzleDbOrTx = this.db,
     ): Promise<Session | undefined> {
-        const [session] = await db
-            .update(sessions)
-            .set({
-                refreshTokenHash: newRefreshTokenHash,
-                lastUsedAt: new Date(),
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(sessions.id, sessionId),
-                    eq(sessions.refreshTokenHash, currentRefreshTokenHash),
-                    isNull(sessions.revokedAt),
-                ),
-            )
-            .returning();
+        return db.transaction(async (tx) => {
+            const [activeSession] = await tx
+                .select()
+                .from(sessions)
+                .where(
+                    and(
+                        eq(sessions.id, sessionId),
+                        isNull(sessions.revokedAt),
+                        gt(sessions.expiresAt, sql`now()`),
+                    ),
+                )
+                .for('update');
+            if (!activeSession) return undefined;
 
-        return session;
+            if (activeSession.refreshTokenHash !== currentRefreshTokenHash) {
+                await this.revokeSession(sessionId, tx);
+                // Return so the revocation commits before the service rejects the request.
+                return undefined;
+            }
+
+            const [session] = await tx
+                .update(sessions)
+                .set({
+                    refreshTokenHash: newRefreshTokenHash,
+                    expiresAt,
+                    lastUsedAt: new Date(),
+                    updatedAt: new Date(),
+                })
+                .where(eq(sessions.id, sessionId))
+                .returning();
+            return session;
+        });
     }
 
     /**
