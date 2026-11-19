@@ -1,5 +1,9 @@
-// src/common/pipes/validation.pipe.ts
-
+/*
+ * Request-body validation for every controller.
+ * Unknown fields are rejected. The first constraint becomes the message.
+ * Status stays 422 so existing clients can tell a DTO failure from a
+ * service ValidationError, which is HTTP 400.
+ */
 import {
     Injectable,
     UnprocessableEntityException,

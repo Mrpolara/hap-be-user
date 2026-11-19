@@ -1,5 +1,6 @@
 // src/modules/users/users-documents/users-documents.controller.ts
 
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -33,10 +34,9 @@ import type {
     UserDocumentsListResponse,
 } from './users-documents.types';
 
-/**
- * Handles authenticated user document endpoints.
- *
- * Provides access to documents belonging to the authenticated user.
+/*
+ * Authenticated document list and create under /api/v1/users/me/documents.
+ * Default-deny JWT. Responses mask document numbers; ciphertext stays in Postgres.
  */
 @ApiTags('User Documents')
 @ApiBearerAuth()
@@ -50,12 +50,6 @@ export class UsersDocumentsController {
         private readonly usersDocumentsService: UsersDocumentsService,
     ) {}
 
-    /**
-     * Retrieves all documents belonging to the authenticated user.
-     *
-     * @param user Authenticated user.
-     * @returns The user's documents.
-     */
     @Get()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
@@ -78,21 +72,12 @@ export class UsersDocumentsController {
             user.userId,
         );
 
-        return {
-            success: true,
-            message:
-                USER_DOCUMENT_RESPONSE_MESSAGES.USER_DOCUMENTS_RETRIEVED_SUCCESSFULLY,
-            data: documents,
-        };
+        return apiSuccess(
+            USER_DOCUMENT_RESPONSE_MESSAGES.USER_DOCUMENTS_RETRIEVED_SUCCESSFULLY,
+            documents,
+        );
     }
 
-    /**
-     * Creates a new document for the authenticated user.
-     *
-     * @param user Authenticated user.
-     * @param dto Document data supplied by the user.
-     * @returns The newly created user document.
-     */
     @Post()
     @HttpCode(HttpStatus.CREATED)
     @ApiOperation({
@@ -119,11 +104,9 @@ export class UsersDocumentsController {
             expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
         });
 
-        return {
-            success: true,
-            message:
-                USER_DOCUMENT_RESPONSE_MESSAGES.USER_DOCUMENT_CREATED_SUCCESSFULLY,
-            data: document,
-        };
+        return apiSuccess(
+            USER_DOCUMENT_RESPONSE_MESSAGES.USER_DOCUMENT_CREATED_SUCCESSFULLY,
+            document,
+        );
     }
 }

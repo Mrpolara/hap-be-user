@@ -122,6 +122,16 @@ export const envSchema = z
             .enum(['true', 'false'])
             .default('false')
             .transform((value) => value === 'true'),
+        PROMETHEUS_ENABLED: z
+            .enum(['true', 'false'])
+            .default('false')
+            .transform((value) => value === 'true'),
+        PROMETHEUS_PORT: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(65535)
+            .default(9464),
         // TWILIO_AUTH_TOKEN: z.string().min(1),
 
         // ? INFO: META CONFIG

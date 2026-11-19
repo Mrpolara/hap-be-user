@@ -1,24 +1,16 @@
-import {
-    BadRequestException,
-    ConflictException,
-    Inject,
-    Injectable,
-    NotFoundException,
-} from '@nestjs/common';
-import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
+import { Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 
-import { DRIZZLE_DB } from '@/database/database.constants';
-import type { DrizzleDb } from '@/database/database-drizzle.types';
 import {
-    bookingIdempotency,
-    bookings,
-    cities,
-    taxRules,
-    userDocuments,
-    vehicles,
-} from '@/database/schema';
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
+import { DatabaseTransaction } from '@/database/database-transaction.service';
 import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
+import { BookingsRepository } from './bookings.repository';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const toPaise = (value: string) => {
     const [whole, fraction = ''] = value.split('.');
@@ -27,149 +19,138 @@ const toPaise = (value: string) => {
 const fromPaise = (value: bigint) =>
     `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`;
 
+/*
+ * `rate` is a fraction in [0, 1]. 0.1800 is 1,800 basis points, which is 18%.
+ * Paise math stays in integers. Half a paisa rounds away from zero via + 5_000
+ * before dividing by 10_000 at the call site.
+ */
+const taxFractionToBps = (rate: string): bigint => {
+    const [whole, fraction = ''] = rate.split('.');
+    if (!/^\d+$/.test(whole) || (fraction !== '' && !/^\d+$/.test(fraction))) {
+        throw new ValidationError(
+            'No active tax rule is configured for this booking',
+        );
+    }
+    return BigInt(whole) * 10_000n + BigInt((fraction + '0000').slice(0, 4));
+};
+
+/*
+ * Booking requests before payment.
+ * Create holds inventory inside one transaction: idempotency row, vehicle lock,
+ * then the booking insert. Overlap is rejected by the database exclusion constraint.
+ */
 @Injectable()
 export class BookingsService {
-    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
+    constructor(
+        private readonly database: DatabaseTransaction,
+        private readonly bookings: BookingsRepository,
+    ) {}
 
-    async list(customerId: string) {
-        return this.db
-            .select()
-            .from(bookings)
-            .where(eq(bookings.customerId, customerId))
-            .orderBy(desc(bookings.createdAt));
+    /*
+     * Lists bookings owned by the authenticated customer.
+     */
+    list(customerId: string) {
+        return this.bookings.list(customerId);
     }
 
+    /*
+     * Returns one booking when it belongs to the customer. Other ids are not found.
+     */
     async findOne(customerId: string, id: string) {
-        const [booking] = await this.db
-            .select()
-            .from(bookings)
-            .where(
-                and(eq(bookings.id, id), eq(bookings.customerId, customerId)),
-            );
-        if (!booking) throw new NotFoundException('Booking not found');
+        const booking = await this.bookings.findForCustomer(customerId, id);
+        if (!booking) throw new NotFoundError('Booking not found');
         return booking;
     }
 
+    /*
+     * Creates a pending_owner_approval booking.
+     * The idempotency key, vehicle row lock, and insert commit together.
+     * A repeated key with the same body returns the original booking.
+     * Minimum duration is 24 hours. The customer cannot book their own vehicle.
+     */
     async create(
         customerId: string,
         key: string | undefined,
         body: CreateBookingRequestDto,
     ) {
         if (!key || key.length > 255)
-            throw new BadRequestException('Idempotency-Key header is required');
+            throw new ValidationError('Idempotency-Key header is required');
         const start = new Date(body.startAt);
         const end = new Date(body.endAt);
         if (end <= start)
-            throw new BadRequestException('endAt must be after startAt');
+            throw new ValidationError('endAt must be after startAt');
+        if (end.getTime() - start.getTime() < DAY_MS)
+            throw new ValidationError('Bookings require at least 24 hours');
         const requestHash = createHash('sha256')
             .update(JSON.stringify(body))
             .digest('hex');
         try {
-            return await this.db.transaction(async (tx) => {
-                const [existing] = await tx
-                    .select()
-                    .from(bookingIdempotency)
-                    .where(
-                        and(
-                            eq(bookingIdempotency.customerId, customerId),
-                            eq(bookingIdempotency.key, key),
-                        ),
-                    );
+            return await this.database.transaction(async (tx) => {
+                const existing = await this.bookings.findIdempotency(
+                    customerId,
+                    key,
+                    tx,
+                );
                 if (existing) {
                     if (existing.requestHash !== requestHash)
-                        throw new BadRequestException(
+                        throw new ValidationError(
                             'Idempotency-Key was used with a different request',
                         );
                     if (!existing.bookingId)
-                        throw new BadRequestException(
+                        throw new ValidationError(
                             'Booking request is in progress',
                         );
                     return this.findOne(customerId, existing.bookingId);
                 }
-                await tx
-                    .insert(bookingIdempotency)
-                    .values({ customerId, key, requestHash });
-                const [vehicle] = await tx
-                    .select({ vehicle: vehicles, city: cities })
-                    .from(vehicles)
-                    .innerJoin(cities, eq(cities.id, vehicles.cityId))
-                    .where(eq(vehicles.id, body.vehicleId))
-                    .for('update');
+                await this.bookings.insertIdempotency(
+                    customerId,
+                    key,
+                    requestHash,
+                    tx,
+                );
+                const vehicle = await this.bookings.lockVehicle(
+                    body.vehicleId,
+                    tx,
+                );
                 if (
                     !vehicle ||
                     vehicle.vehicle.status !== 'active' ||
                     vehicle.vehicle.ownerId === customerId
                 )
-                    throw new NotFoundException('Vehicle not found');
-                const [license] = await tx
-                    .select()
-                    .from(userDocuments)
-                    .where(
-                        and(
-                            eq(userDocuments.userId, customerId),
-                            eq(userDocuments.documentType, 'driving_license'),
-                            eq(userDocuments.status, 'verified'),
-                        ),
-                    );
+                    throw new NotFoundError('Vehicle not found');
+                const license = await this.bookings.findVerifiedLicense(
+                    customerId,
+                    tx,
+                );
                 if (!license || (license.expiresAt && license.expiresAt < end))
-                    throw new BadRequestException(
+                    throw new ValidationError(
                         'A verified driving license is required',
                     );
-                const [taxRule] = await tx
-                    .select()
-                    .from(taxRules)
-                    .where(
-                        and(
-                            eq(
-                                taxRules.countryCode,
-                                vehicle.city.country.slice(0, 2).toUpperCase(),
-                            ),
-                            lte(taxRules.effectiveFrom, new Date()),
-                            or(
-                                isNull(taxRules.effectiveTo),
-                                gt(taxRules.effectiveTo, new Date()),
-                            ),
-                        ),
-                    );
+                const taxRule = await this.bookings.findActiveTaxRule(
+                    vehicle.city.countryCode,
+                    tx,
+                );
                 if (!taxRule)
-                    throw new BadRequestException(
+                    throw new ValidationError(
                         'No active tax rule is configured for this booking',
                     );
-                const hours = Math.ceil(
-                    (end.getTime() - start.getTime()) / 3_600_000,
+                const settings = await this.bookings.readPlatformSettings(tx);
+                const days = Math.ceil(
+                    (end.getTime() - start.getTime()) / DAY_MS,
                 );
-                if (hours < 2)
-                    throw new BadRequestException(
-                        'Bookings require at least two hours',
-                    );
                 const daily = toPaise(vehicle.vehicle.dailyRate);
-                const hourly = vehicle.vehicle.hourlyRate
-                    ? toPaise(vehicle.vehicle.hourlyRate)
-                    : null;
-                const days = Math.floor(hours / 24);
-                const remainder = hours % 24;
-                const remainderPrice =
-                    remainder === 0
-                        ? 0n
-                        : remainder >= 8
-                          ? hourly
-                              ? hourly * BigInt(remainder) < daily
-                                  ? hourly * BigInt(remainder)
-                                  : daily
-                              : daily
-                          : hourly
-                            ? hourly * BigInt(remainder)
-                            : daily;
-                const rental = daily * BigInt(days) + remainderPrice;
-                const rate = taxRule.rate
-                    .replace('.', '')
-                    .padEnd(4, '0')
-                    .slice(0, 4);
-                const tax = (rental * BigInt(rate) + 5_000n) / 10_000n;
+                const rental = daily * BigInt(days);
+                const tax =
+                    (rental * taxFractionToBps(taxRule.rate) + 5_000n) /
+                    10_000n;
                 const deposit = toPaise(vehicle.vehicle.securityDeposit);
-                const [booking] = await tx
-                    .insert(bookings)
-                    .values({
+                /*
+                 * FUTURE(HAP-commission): When product sets commission_bps, deduct HAP share from
+                 * owner payout here and treat Razorpay fees as absorbed in that commission.
+                 * Do not invent a rate. Snapshot bps onto the booking at payment capture time.
+                 */
+                const booking = await this.bookings.insertBooking(
+                    {
                         customerId,
                         vehicleId: vehicle.vehicle.id,
                         startTime: start,
@@ -183,22 +164,20 @@ export class BookingsService {
                         totalAmount: fromPaise(rental + tax + deposit),
                         taxRateSnapshot: taxRule.rate,
                         dailyRateSnapshot: vehicle.vehicle.dailyRate,
-                        hourlyRateSnapshot: vehicle.vehicle.hourlyRate,
-                        holdExpiresAt: new Date(Date.now() + 15 * 60_000),
-                        status: vehicle.vehicle.instantBook
-                            ? 'pending_payment'
-                            : 'pending_owner_approval',
-                    })
-                    .returning();
-                await tx
-                    .update(bookingIdempotency)
-                    .set({ bookingId: booking.id })
-                    .where(
-                        and(
-                            eq(bookingIdempotency.customerId, customerId),
-                            eq(bookingIdempotency.key, key),
-                        ),
-                    );
+                        cancellationFeeBps: settings?.cancellationFeeBps ?? 0,
+                        commissionBpsSnapshot: null,
+                        disputeWindowDaysSnapshot:
+                            settings?.disputeWindowDays ?? 7,
+                        status: 'pending_owner_approval',
+                    },
+                    tx,
+                );
+                await this.bookings.bindIdempotency(
+                    customerId,
+                    key,
+                    booking.id,
+                    tx,
+                );
                 return booking;
             });
         } catch (error: unknown) {
@@ -208,7 +187,7 @@ export class BookingsService {
                 'code' in error &&
                 error.code === '23P01'
             ) {
-                throw new ConflictException(
+                throw new ConflictError(
                     'Vehicle is unavailable for these dates',
                 );
             }

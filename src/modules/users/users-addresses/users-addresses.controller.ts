@@ -1,5 +1,6 @@
 // src/modules/users/users-addresses/users-addresses.controller.ts
 
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -33,10 +34,9 @@ import type {
     UserAddressesListResponse,
 } from './users-addresses.types';
 
-/**
- * Handles authenticated user address endpoints.
- *
- * Address ownership is resolved from the authenticated user's user profile.
+/*
+ * Authenticated addresses under /api/v1/users/me/addresses.
+ * Default-deny JWT. The service resolves ownership from the caller, not from a client user id.
  */
 @ApiTags('User Addresses')
 @ApiBearerAuth()
@@ -50,12 +50,6 @@ export class UsersAddressesController {
         private readonly usersAddressesService: UsersAddressesService,
     ) {}
 
-    /**
-     * Retrieves all addresses belonging to the authenticated user.
-     *
-     * @param user Authenticated user.
-     * @returns The user's saved addresses.
-     */
     @Get()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
@@ -78,21 +72,12 @@ export class UsersAddressesController {
             user.userId,
         );
 
-        return {
-            success: true,
-            message:
-                USER_ADDRESS_RESPONSE_MESSAGES.USER_ADDRESSES_RETRIEVED_SUCCESSFULLY,
-            data: addresses,
-        };
+        return apiSuccess(
+            USER_ADDRESS_RESPONSE_MESSAGES.USER_ADDRESSES_RETRIEVED_SUCCESSFULLY,
+            addresses,
+        );
     }
 
-    /**
-     * Creates a new address for the authenticated user.
-     *
-     * @param user Authenticated user.
-     * @param dto Address data supplied by the user.
-     * @returns The newly created user address.
-     */
     @Post()
     @HttpCode(HttpStatus.CREATED)
     @ApiOperation({
@@ -119,11 +104,9 @@ export class UsersAddressesController {
             dto,
         );
 
-        return {
-            success: true,
-            message:
-                USER_ADDRESS_RESPONSE_MESSAGES.USER_ADDRESS_CREATED_SUCCESSFULLY,
-            data: address,
-        };
+        return apiSuccess(
+            USER_ADDRESS_RESPONSE_MESSAGES.USER_ADDRESS_CREATED_SUCCESSFULLY,
+            address,
+        );
     }
 }

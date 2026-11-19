@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import {
-    BadRequestException,
-    Inject,
-    Injectable,
-    NotFoundException,
-    ServiceUnavailableException,
-} from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Storage } from 'firebase-admin/storage';
+
+import {
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
+
 import { FIREBASE_STORAGE } from './firebase.constants';
 
 type StorageBucket = ReturnType<Storage['bucket']>;
@@ -61,7 +62,7 @@ export class FirebaseStorageService {
                 maxBytes: this.maxBytes(purpose),
             };
         } catch {
-            throw new ServiceUnavailableException('Storage is unavailable');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
@@ -93,21 +94,21 @@ export class FirebaseStorageService {
                 size < 1 ||
                 size > this.maxBytes(purpose)
             )
-                throw new BadRequestException('Uploaded file size is invalid');
+                throw new ValidationError('Uploaded file size is invalid');
             // Pin the byte check to the generation whose metadata was inspected.
             const [bytes] = await this.bucket
                 .file(key, { generation: metadata.generation })
                 .download({ start: 0, end: 11 });
             if (!this.matchesSignature(bytes, contentType))
-                throw new BadRequestException(
+                throw new ValidationError(
                     'Uploaded file content does not match its type',
                 );
             return key;
         } catch (error: unknown) {
-            if (error instanceof BadRequestException) throw error;
+            if (error instanceof ValidationError) throw error;
             if (this.isMissing(error))
-                throw new NotFoundException('Uploaded file not found');
-            throw new ServiceUnavailableException('Storage is unavailable');
+                throw new NotFoundError('Uploaded file not found');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
@@ -136,7 +137,7 @@ export class FirebaseStorageService {
             });
             return url;
         } catch {
-            throw new ServiceUnavailableException('Storage is unavailable');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
@@ -155,7 +156,7 @@ export class FirebaseStorageService {
             });
             return url;
         } catch {
-            throw new ServiceUnavailableException('Storage is unavailable');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
@@ -192,7 +193,7 @@ export class FirebaseStorageService {
                 maxBytes: this.maxBytes(purpose),
             };
         } catch {
-            throw new ServiceUnavailableException('Storage is unavailable');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
@@ -211,26 +212,26 @@ export class FirebaseStorageService {
                 size < 1 ||
                 size > this.maxBytes(purpose)
             )
-                throw new BadRequestException('Uploaded file size is invalid');
+                throw new ValidationError('Uploaded file size is invalid');
             const [bytes] = await this.bucket
                 .file(key, { generation: metadata.generation })
                 .download({ start: 0, end: 11 });
             if (!this.matchesSignature(bytes, contentType))
-                throw new BadRequestException(
+                throw new ValidationError(
                     'Uploaded file content does not match its type',
                 );
             return key;
         } catch (error: unknown) {
-            if (error instanceof BadRequestException) throw error;
+            if (error instanceof ValidationError) throw error;
             if (this.isMissing(error))
-                throw new NotFoundException('Uploaded file not found');
-            throw new ServiceUnavailableException('Storage is unavailable');
+                throw new NotFoundError('Uploaded file not found');
+            throw new ServiceUnavailableError('Storage is unavailable');
         }
     }
 
     private prefix(userId: string, purpose: UserUploadPurpose): string {
         if (!['document', 'profile'].includes(purpose))
-            throw new BadRequestException('Upload purpose is invalid');
+            throw new ValidationError('Upload purpose is invalid');
         const environment = this.config.getOrThrow<string>('NODE_ENV');
         const root = environment === 'production' ? '' : 'uat/';
         return `${root}users/${userId}/${purpose === 'document' ? 'documents' : 'profile'}/`;
@@ -256,7 +257,7 @@ export class FirebaseStorageService {
             !key.startsWith(prefix) ||
             !UUID_PATTERN.test(key.slice(prefix.length))
         )
-            throw new NotFoundException('Uploaded file not found');
+            throw new NotFoundError('Uploaded file not found');
     }
 
     private assertVehicleKey(
@@ -270,7 +271,7 @@ export class FirebaseStorageService {
             !key.startsWith(prefix) ||
             !UUID_PATTERN.test(key.slice(prefix.length))
         )
-            throw new NotFoundException('Uploaded file not found');
+            throw new NotFoundError('Uploaded file not found');
     }
 
     private maxBytes(purpose: UploadPurpose): number {
@@ -286,7 +287,7 @@ export class FirebaseStorageService {
                 ? ['image/jpeg', 'image/png', 'application/pdf']
                 : ['image/jpeg', 'image/png'];
         if (!allowed.includes(contentType))
-            throw new BadRequestException('File content type is not allowed');
+            throw new ValidationError('File content type is not allowed');
     }
 
     private matchesSignature(bytes: Buffer, contentType: string): boolean {

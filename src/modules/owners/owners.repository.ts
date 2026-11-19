@@ -31,6 +31,10 @@ export class OwnersRepository {
         return profile;
     }
 
+    /*
+     * Inserts the owner role. The service calls this inside the same transaction
+     * as profile creation so a profile cannot commit without the role.
+     */
     async grantOwnerRole(userId: string, db: DrizzleDbOrTx = this.db) {
         await db
             .insert(userRoles)

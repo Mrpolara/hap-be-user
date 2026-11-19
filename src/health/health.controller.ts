@@ -1,5 +1,8 @@
-// src/health/health.controller.ts
-
+/*
+ * Liveness, readiness, and database probes.
+ * @Public because orchestrators call them without a JWT. Responses are Terminus
+ * results, not the /api/v1 success envelope.
+ */
 import { Controller, Get, VERSION_NEUTRAL } from '@nestjs/common';
 import { ApiResponse, ApiTags } from '@nestjs/swagger';
 import {

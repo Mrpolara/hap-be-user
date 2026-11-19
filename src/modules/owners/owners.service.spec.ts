@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { DRIZZLE_DB } from '@/database/database.constants';
+
+import { DatabaseTransaction } from '@/database/database-transaction.service';
 
 import { OwnersRepository } from './owners.repository';
 import { OwnersService } from './owners.service';
@@ -11,8 +12,8 @@ describe('OwnersService', () => {
         const module: TestingModule = await Test.createTestingModule({
             providers: [
                 OwnersService,
-                { provide: DRIZZLE_DB, useValue: {} },
                 { provide: OwnersRepository, useValue: {} },
+                { provide: DatabaseTransaction, useValue: {} },
             ],
         }).compile();
 

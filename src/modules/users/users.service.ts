@@ -4,7 +4,9 @@ import {
 } from '@/integrations/firebase/firebase-storage.service';
 // src/modules/users/users.service.ts
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+
+import { NotFoundError } from '@/common/exceptions/domain.exception';
 
 import { AuthUserResponseDto } from '@/modules/auth/dto/auth-user.dto';
 import { UsersRepository } from './users.repository';
@@ -69,8 +71,7 @@ export class UsersService {
 
     async getProfile(userId: string) {
         const user = await this.findById(userId);
-        if (!user || user.deletedAt)
-            throw new NotFoundException('User not found');
+        if (!user || user.deletedAt) throw new NotFoundError('User not found');
         return {
             user: await this.toResponse(user),
             roles: await this.findRoles(userId),

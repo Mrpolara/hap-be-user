@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedError } from '@/common/exceptions/domain.exception';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
 import type twilio from 'twilio';
@@ -44,7 +44,7 @@ describe('HAP-002 static OTP', () => {
         async (code) => {
             await expect(
                 service.verifyCode('+919876543210', code),
-            ).rejects.toBeInstanceOf(UnauthorizedException);
+            ).rejects.toBeInstanceOf(UnauthorizedError);
         },
     );
     it('calls timingSafeEqual with equal-length buffers and rejects length mismatch first', async () => {

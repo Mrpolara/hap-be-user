@@ -1,1 +1,0 @@
-ALTER TABLE "vehicles" ADD COLUMN "commercial_use" boolean DEFAULT false NOT NULL;

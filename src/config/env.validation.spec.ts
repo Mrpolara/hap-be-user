@@ -32,6 +32,7 @@ describe('HAP-002/HAP-005 environment validation', () => {
         ).rejects.toThrow('STATIC_OTP_ENABLED');
     });
     it('accepts production with static mode off and defaults off', () => {
+        expect(envSchema.parse(valid).PROMETHEUS_ENABLED).toBe(false);
         expect(envSchema.parse(valid).STATIC_OTP_ENABLED).toBe(false);
         expect(
             envSchema.parse({ ...valid, STATIC_OTP_ENABLED: 'false' })

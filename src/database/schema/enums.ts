@@ -1,5 +1,8 @@
-// src/database/schema/enums.ts
-
+/*
+ * Postgres enums that encode product rules.
+ * booking_status below is the set persisted today. no_show and disputed are
+ * later booking-phase values and are not added in this baseline.
+ */
 import { pgEnum } from 'drizzle-orm/pg-core';
 
 export const vehicleTypeEnum = pgEnum('vehicle_type', ['moped', 'bike', 'car']);
@@ -13,6 +16,10 @@ export const verificationStatusEnum = pgEnum('verification_status', [
     'rejected',
 ]);
 
+/*
+ * Inventory-holding statuses used by the booking exclusion constraint are
+ * pending_payment, pending_owner_approval, confirmed, and active.
+ */
 export const bookingStatusEnum = pgEnum('booking_status', [
     'pending_payment',
     'pending_owner_approval',

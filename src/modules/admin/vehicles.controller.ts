@@ -1,3 +1,4 @@
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -15,6 +16,10 @@ import { Roles } from '@/modules/auth/decorators/roles.decorator';
 import { ReviewVehicleRequestDto } from './dto/review-vehicle.request.dto';
 import { VehiclesService } from './vehicles.service';
 
+/*
+ * Vehicle review under /api/v1/admin/vehicles.
+ * Default-deny JWT. platform_admin and sub_admin roles are loaded from the database.
+ */
 @ApiTags('Admin')
 @ApiBearerAuth()
 @Roles('platform_admin', 'sub_admin')
@@ -25,11 +30,10 @@ export class VehiclesController {
     @Get()
     @ApiOkResponse()
     async listPending() {
-        return {
-            success: true,
-            message: 'Pending vehicles retrieved successfully',
-            data: await this.vehiclesService.listPending(),
-        };
+        return apiSuccess(
+            'Pending vehicles retrieved successfully',
+            await this.vehiclesService.listPending(),
+        );
     }
 
     @Post(':id/approve')
@@ -38,11 +42,10 @@ export class VehiclesController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
     ) {
-        return {
-            success: true,
-            message: 'Vehicle approved successfully',
-            data: await this.vehiclesService.approve(actor.userId, vehicleId),
-        };
+        return apiSuccess(
+            'Vehicle approved successfully',
+            await this.vehiclesService.approve(actor.userId, vehicleId),
+        );
     }
 
     @Post(':id/reject')
@@ -52,14 +55,13 @@ export class VehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: ReviewVehicleRequestDto,
     ) {
-        return {
-            success: true,
-            message: 'Vehicle rejected successfully',
-            data: await this.vehiclesService.reject(
+        return apiSuccess(
+            'Vehicle rejected successfully',
+            await this.vehiclesService.reject(
                 actor.userId,
                 vehicleId,
                 body.reason,
             ),
-        };
+        );
     }
 }

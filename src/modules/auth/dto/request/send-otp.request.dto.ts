@@ -52,10 +52,10 @@ export class SendOtpDto {
      * @example 'sms'
      */
     @ApiProperty({
-        description: 'OTP delivery channel.',
-        enum: ['sms', 'whatsapp'],
+        description: 'OTP delivery channel. SMS only.',
+        enum: ['sms'],
         example: 'sms',
     })
-    @IsIn(['sms', 'whatsapp'])
-    channel: 'sms' | 'whatsapp';
+    @IsIn(['sms'])
+    channel: 'sms';
 }

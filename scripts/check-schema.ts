@@ -15,6 +15,22 @@ async function main() {
              AND table_name='users' AND column_name IN ('country_code','phone_number','kyc_status')`,
         );
         assert.equal(derived.length, 0, 'Stored derived user columns remain');
+        const { rows: removedPricing } = await pool.query(
+            `SELECT table_name, column_name FROM information_schema.columns
+             WHERE table_schema='public' AND (
+                (table_name='vehicles' AND column_name IN ('hourly_rate', 'instant_book'))
+                OR (table_name='bookings' AND column_name='hourly_rate_snapshot')
+             )`,
+        );
+        assert.equal(
+            removedPricing.length,
+            0,
+            'Hourly pricing or instant book columns remain',
+        );
+        const { rows: extensions } = await pool.query<{ extname: string }>(
+            `SELECT extname FROM pg_extension WHERE extname IN ('btree_gist', 'cube', 'earthdistance')`,
+        );
+        assert.equal(extensions.length, 3, 'Required Postgres extensions missing');
         const { rows: roles } = await pool.query<{ count: string }>(
             `SELECT count(*) FROM users u WHERE u.deleted_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id)`,
@@ -40,8 +56,11 @@ async function main() {
             'vehicle_availability_blocks_no_overlap',
             'vehicles_manufacturing_year_check',
             'vehicles_daily_rate_check',
-            'vehicles_hourly_rate_check',
             'vehicles_security_deposit_check',
+            'bookings_cancellation_fee_bps_check',
+            'cities_country_code_check',
+            'platform_settings_cancellation_fee_bps_check',
+            'platform_settings_singleton_check',
             'vehicles_seating_capacity_check',
             'vehicles_latitude_check',
             'vehicles_longitude_check',

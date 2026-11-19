@@ -1,19 +1,30 @@
+import { Injectable } from '@nestjs/common';
+
 import {
-    BadRequestException,
-    Inject,
-    Injectable,
-    NotFoundException,
-} from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+    NotFoundError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
+import { DatabaseTransaction } from '@/database/database-transaction.service';
+import { UsersDocumentsService } from '@/modules/users/users-documents/users-documents.service';
 
-import { DRIZZLE_DB } from '@/database/database.constants';
-import type { DrizzleDb } from '@/database/database-drizzle.types';
-import { auditLogs, userDocuments } from '@/database/schema';
+import { AdminRepository } from './admin.repository';
 
+/*
+ * Admin document review. The decision and its audit row commit together.
+ * The returned number is masked; ciphertext is not part of the response.
+ */
 @Injectable()
 export class AdminService {
-    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
+    constructor(
+        private readonly admin: AdminRepository,
+        private readonly documents: UsersDocumentsService,
+        private readonly database: DatabaseTransaction,
+    ) {}
 
+    /*
+     * Verifies or rejects a document that is still pending or under review.
+     * Rejection requires a reason. A document outside that status is not found.
+     */
     async reviewDocument(
         actorId: string,
         documentId: string,
@@ -21,41 +32,17 @@ export class AdminService {
         reason: string | null,
     ) {
         if (status === 'rejected' && !reason)
-            throw new BadRequestException('Rejection reason is required');
-        return this.db.transaction(async (tx) => {
-            const [document] = await tx
-                .update(userDocuments)
-                .set({
-                    status,
-                    reviewedAt: new Date(),
-                    reviewedBy: actorId,
-                    verifiedAt: status === 'verified' ? new Date() : null,
-                    rejectionReason: reason,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    and(
-                        eq(userDocuments.id, documentId),
-                        inArray(userDocuments.status, [
-                            'pending',
-                            'under_review',
-                        ]),
-                    ),
-                )
-                .returning();
-            if (!document)
-                throw new NotFoundException('User document not found');
-            await tx.insert(auditLogs).values({
-                actorId,
-                action:
-                    status === 'verified'
-                        ? 'user_document.verified'
-                        : 'user_document.rejected',
-                entityType: 'user_document',
-                entityId: documentId,
-                metadata: reason ? { reason } : null,
-            });
-            return document;
-        });
+            throw new ValidationError('Rejection reason is required');
+        const document = await this.database.transaction((tx) =>
+            this.admin.reviewDocument(actorId, documentId, status, reason, tx),
+        );
+        if (!document) throw new NotFoundError('User document not found');
+        return {
+            ...document,
+            documentNumber: this.documents.maskStoredNumber(
+                document.documentNumber,
+                document.userId,
+            ),
+        };
     }
 }

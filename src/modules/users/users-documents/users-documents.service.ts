@@ -1,20 +1,22 @@
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import type { UserDocumentDto } from './dto/users-document.dto';
-// src/modules/users/users-documents/users-documents.service.ts
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Injectable } from '@nestjs/common';
 
+import { DocumentIntegrityException } from '@/common/exceptions/domain.exception';
+import { maskDocumentNumber } from '@/common/security/mask-document-number';
+import { DatabaseTransaction } from '@/database/database-transaction.service';
+
 import { UsersDocumentsRepository } from './users-documents.repository';
 
 import type { UserDocument, NewUserDocument } from '@/database/types';
 
-/**
- * Provides business logic for managing user documents.
- *
- * Resolves the authenticated user to a user profile before
- * performing document operations.
+/*
+ * User document rules.
+ * Numbers are encrypted before insert and masked on the way out.
+ * Ciphertext that fails authentication becomes DocumentIntegrityException.
  */
 @Injectable()
 export class UsersDocumentsService {
@@ -22,6 +24,7 @@ export class UsersDocumentsService {
         private readonly usersDocumentsRepository: UsersDocumentsRepository,
         private readonly config: ConfigService,
         private readonly storage: FirebaseStorageService,
+        private readonly database: DatabaseTransaction,
     ) {}
 
     /**
@@ -43,34 +46,37 @@ export class UsersDocumentsService {
         return this.usersDocumentsRepository.findSummaryByUserId(userId);
     }
 
-    /**
-     * Creates a new document for the authenticated user.
-     *
-     * The user ID is resolved internally from the authenticated user.
-     *
-     * @param userId Authenticated user ID.
-     * @param data Document data without the user ID.
-     * @returns The newly created user document.
-     * @throws NotFoundException When the user profile does not exist.
+    /*
+     * Stores one document for the authenticated user.
+     * The signed read URL is created before the insert so a storage failure
+     * does not leave a row that the next attempt would reject as a conflict.
      */
     async create(
         userId: string,
         data: Omit<NewUserDocument, 'userId'>,
     ): Promise<UserDocumentDto> {
         await this.storage.validateObject(userId, data.storageKey, 'document');
-        // Sign before persistence so a storage outage cannot make a retry 409.
         const downloadUrl = await this.storage.signedRead(
             userId,
             data.storageKey,
             'document',
         );
-        const document = await this.usersDocumentsRepository.create({
-            ...data,
-            documentNumber: data.documentNumber
-                ? this.encryptNumber(data.documentNumber, userId)
-                : null,
-            userId,
-        });
+        /*
+         * The user-row lock, expired-document supersede, and insert share one
+         * transaction. A live document of the same type rolls the insert back.
+         */
+        const document = await this.database.transaction((tx) =>
+            this.usersDocumentsRepository.create(
+                {
+                    ...data,
+                    documentNumber: data.documentNumber
+                        ? this.encryptNumber(data.documentNumber, userId)
+                        : null,
+                    userId,
+                },
+                tx,
+            ),
+        );
         return this.toResponse(document, downloadUrl);
     }
     private async toResponse(
@@ -80,9 +86,8 @@ export class UsersDocumentsService {
         return {
             id: document.id,
             documentType: document.documentType,
-            documentNumber: this.decryptNumber(
-                document.documentNumber,
-                document.userId,
+            documentNumber: maskDocumentNumber(
+                this.decryptNumber(document.documentNumber, document.userId),
             ),
             downloadUrl:
                 signedUrl ??
@@ -125,21 +130,31 @@ export class UsersDocumentsService {
         if (value === null) return null;
         const [version, iv, tag, ciphertext] = value.split(':');
         if (version !== 'v1' || !iv || !tag || !ciphertext)
-            throw new Error('Invalid encrypted document');
+            throw new DocumentIntegrityException();
         const key = Buffer.from(
             this.config.getOrThrow<string>('DOCUMENT_ENCRYPTION_KEY'),
             'hex',
         );
-        const decipher = createDecipheriv(
-            'aes-256-gcm',
-            key,
-            Buffer.from(iv, 'hex'),
-        );
-        decipher.setAAD(Buffer.from(userId));
-        decipher.setAuthTag(Buffer.from(tag, 'hex'));
-        return Buffer.concat([
-            decipher.update(Buffer.from(ciphertext, 'base64')),
-            decipher.final(),
-        ]).toString('utf8');
+        try {
+            const decipher = createDecipheriv(
+                'aes-256-gcm',
+                key,
+                Buffer.from(iv, 'hex'),
+            );
+            decipher.setAAD(Buffer.from(userId));
+            decipher.setAuthTag(Buffer.from(tag, 'hex'));
+            return Buffer.concat([
+                decipher.update(Buffer.from(ciphertext, 'base64')),
+                decipher.final(),
+            ]).toString('utf8');
+        } catch (error) {
+            if (error instanceof DocumentIntegrityException) throw error;
+            throw new DocumentIntegrityException();
+        }
+    }
+
+    /** Decrypts a stored number and returns only its masked form. */
+    maskStoredNumber(value: string | null, userId: string): string | null {
+        return maskDocumentNumber(this.decryptNumber(value, userId));
     }
 }

@@ -1,8 +1,7 @@
-// src/modules/users/documents/users-documents.repository.ts
-
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 
+import { ConflictError } from '@/common/exceptions/domain.exception';
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
@@ -11,11 +10,9 @@ import type {
 import { userDocuments, users } from '@/database/schema';
 import type { UserDocument, NewUserDocument } from '@/database/types';
 
-/**
- * Provides database operations for user documents.
- *
- * This repository is responsible only for persistence and does not
- * contain user-facing business logic.
+/*
+ * Persistence for user documents.
+ * SQL invariants live here. The service opens the transaction for inserts.
  */
 @Injectable()
 export class UsersDocumentsRepository {
@@ -66,49 +63,46 @@ export class UsersDocumentsRepository {
             );
     }
 
-    /**
-     * Creates a new user document.
-     *
-     * @param data User document data including the user ID.
-     * @param db Database connection or transaction to use.
-     * @returns The newly created user document.
+    /*
+     * Inserts one document after locking the user row.
+     * Expired live rows of the same type are superseded first. A remaining live
+     * row is a conflict. The service must pass its transaction so the lock,
+     * supersede, and insert commit or roll back together.
      */
     async create(
         data: NewUserDocument,
-        db: DrizzleDbOrTx = this.db,
+        tx: DrizzleDbOrTx,
     ): Promise<UserDocument> {
-        return db.transaction(async (tx) => {
-            await tx
-                .select({ id: users.id })
-                .from(users)
-                .where(eq(users.id, data.userId))
-                .for('update');
-            const live = and(
-                eq(userDocuments.userId, data.userId),
-                eq(userDocuments.documentType, data.documentType),
-                inArray(userDocuments.status, [
-                    'pending',
-                    'under_review',
-                    'verified',
-                ]),
+        await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, data.userId))
+            .for('update');
+        const live = and(
+            eq(userDocuments.userId, data.userId),
+            eq(userDocuments.documentType, data.documentType),
+            inArray(userDocuments.status, [
+                'pending',
+                'under_review',
+                'verified',
+            ]),
+        );
+        await tx
+            .update(userDocuments)
+            .set({ status: 'superseded' })
+            .where(and(live, lte(userDocuments.expiresAt, sql`now()`)));
+        const [existing] = await tx
+            .select({ id: userDocuments.id })
+            .from(userDocuments)
+            .where(live);
+        if (existing)
+            throw new ConflictError(
+                'A live document of this type already exists',
             );
-            await tx
-                .update(userDocuments)
-                .set({ status: 'superseded' })
-                .where(and(live, lte(userDocuments.expiresAt, sql`now()`)));
-            const [existing] = await tx
-                .select({ id: userDocuments.id })
-                .from(userDocuments)
-                .where(live);
-            if (existing)
-                throw new ConflictException(
-                    'A live document of this type already exists',
-                );
-            const [document] = await tx
-                .insert(userDocuments)
-                .values(data)
-                .returning();
-            return document;
-        });
+        const [document] = await tx
+            .insert(userDocuments)
+            .values(data)
+            .returning();
+        return document;
     }
 }

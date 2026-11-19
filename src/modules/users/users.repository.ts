@@ -1,6 +1,8 @@
 // src/modules/users/users.repository.ts
 
 import { Inject, Injectable } from '@nestjs/common';
+
+import { PersistenceInvariantException } from '@/common/exceptions/domain.exception';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
@@ -177,7 +179,7 @@ export class UsersRepository {
 
         const existingUser = await this.findByPhoneE164(phone.phoneE164, db);
 
-        if (!existingUser) throw new Error('Failed to create or retrieve user');
+        if (!existingUser) throw new PersistenceInvariantException();
 
         return { user: existingUser, created: false };
     }

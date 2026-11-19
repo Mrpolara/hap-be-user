@@ -1,3 +1,4 @@
+import { apiSuccess } from '@/common/http/api-envelope';
 import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 
@@ -8,6 +9,10 @@ import { Roles } from '@/modules/auth/decorators/roles.decorator';
 import { ReviewUserDocumentRequestDto } from '../dto/review-user-document.request.dto';
 import { AdminService } from './admin.service';
 
+/*
+ * User-document review under /api/v1/admin/documents.
+ * Default-deny JWT. Only platform_admin, loaded from the database, may decide.
+ */
 @ApiTags('Admin')
 @ApiBearerAuth()
 @Roles('platform_admin')
@@ -21,16 +26,15 @@ export class AdminController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) documentId: string,
     ) {
-        return {
-            success: true,
-            message: 'User document verified successfully',
-            data: await this.adminService.reviewDocument(
+        return apiSuccess(
+            'User document verified successfully',
+            await this.adminService.reviewDocument(
                 actor.userId,
                 documentId,
                 'verified',
                 null,
             ),
-        };
+        );
     }
 
     @Post(':id/reject')
@@ -40,15 +44,14 @@ export class AdminController {
         @Param('id', new ParseUUIDPipe()) documentId: string,
         @Body() body: ReviewUserDocumentRequestDto,
     ) {
-        return {
-            success: true,
-            message: 'User document rejected successfully',
-            data: await this.adminService.reviewDocument(
+        return apiSuccess(
+            'User document rejected successfully',
+            await this.adminService.reviewDocument(
                 actor.userId,
                 documentId,
                 'rejected',
                 body.reason ?? null,
             ),
-        };
+        );
     }
 }

@@ -1,3 +1,4 @@
+import { apiSuccess } from '@/common/http/api-envelope';
 import { Body, Controller, Get, Patch, Post, Put } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -18,6 +19,11 @@ import { OWNER_RESPONSE_MESSAGES } from './response-messages.constants';
 import { OwnersService } from './owners.service';
 import { OwnersVehiclesService } from './owners-vehicles.service';
 
+/*
+ * Owner profile, payout reference, and owner booking list under /api/v1/owners.
+ * Default-deny JWT. Profile reads and payout updates require the owner role,
+ * which the guard loads from the database.
+ */
 @Controller({
     path: 'owners',
     version: '1',
@@ -34,11 +40,10 @@ export class OwnersController {
     @Roles('owner')
     @ApiOkResponse()
     async getBookings(@CurrentUser() actor: AuthenticatedUser) {
-        return {
-            success: true,
-            message: 'Owner bookings retrieved successfully',
-            data: await this.vehiclesService.listBookings(actor.userId),
-        };
+        return apiSuccess(
+            'Owner bookings retrieved successfully',
+            await this.vehiclesService.listBookings(actor.userId),
+        );
     }
 
     @Post('me')
@@ -47,14 +52,13 @@ export class OwnersController {
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: CreateOwnerProfileRequestDto,
     ): Promise<OwnerProfileResponseDto> {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.PROFILE_CREATED,
-            data: await this.ownersService.becomeOwner(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.PROFILE_CREATED,
+            await this.ownersService.becomeOwner(
                 actor.userId,
                 body.displayName,
             ),
-        };
+        );
     }
 
     @Get('me')
@@ -63,11 +67,10 @@ export class OwnersController {
     async getProfile(
         @CurrentUser() actor: AuthenticatedUser,
     ): Promise<OwnerProfileResponseDto> {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.PROFILE_RETRIEVED,
-            data: await this.ownersService.getProfile(actor.userId),
-        };
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.PROFILE_RETRIEVED,
+            await this.ownersService.getProfile(actor.userId),
+        );
     }
 
     @Patch('me')
@@ -77,14 +80,13 @@ export class OwnersController {
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: UpdateOwnerProfileRequestDto,
     ): Promise<OwnerProfileResponseDto> {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.PROFILE_UPDATED,
-            data: await this.ownersService.updateProfile(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.PROFILE_UPDATED,
+            await this.ownersService.updateProfile(
                 actor.userId,
                 body.displayName!,
             ),
-        };
+        );
     }
 
     @Put('me/payout-details')
@@ -94,13 +96,12 @@ export class OwnersController {
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: UpdateOwnerPayoutRequestDto,
     ): Promise<OwnerProfileResponseDto> {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.PAYOUT_UPDATED,
-            data: await this.ownersService.updatePayoutDetails(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.PAYOUT_UPDATED,
+            await this.ownersService.updatePayoutDetails(
                 actor.userId,
                 body.payoutAccountRef,
             ),
-        };
+        );
     }
 }

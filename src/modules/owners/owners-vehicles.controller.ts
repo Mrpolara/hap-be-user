@@ -1,3 +1,4 @@
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -31,6 +32,10 @@ import { ReplaceOwnerVehicleFeaturesRequestDto } from './dto/request/replace-own
 import { OWNER_RESPONSE_MESSAGES } from './response-messages.constants';
 import { OwnersVehiclesService } from './owners-vehicles.service';
 
+/*
+ * Owner fleet under /api/v1/owners/vehicles.
+ * Default-deny JWT plus the owner role from the database.
+ */
 @ApiTags('Owners')
 @ApiBearerAuth()
 @Roles('owner')
@@ -44,11 +49,10 @@ export class OwnersVehiclesController {
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: CreateOwnerVehicleRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_CREATED,
-            data: await this.vehiclesService.create(actor.userId, body),
-        };
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_CREATED,
+            await this.vehiclesService.create(actor.userId, body),
+        );
     }
 
     @Get(':id')
@@ -57,11 +61,10 @@ export class OwnersVehiclesController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_RETRIEVED,
-            data: await this.vehiclesService.findOwned(actor.userId, vehicleId),
-        };
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_RETRIEVED,
+            await this.vehiclesService.findOwned(actor.userId, vehicleId),
+        );
     }
 
     @Post(':id/uploads')
@@ -71,16 +74,15 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: CreateOwnerVehicleUploadRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_UPLOAD_CREATED,
-            data: await this.vehiclesService.issueUpload(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_UPLOAD_CREATED,
+            await this.vehiclesService.issueUpload(
                 actor.userId,
                 vehicleId,
                 body.purpose,
                 body.contentType,
             ),
-        };
+        );
     }
 
     @Patch(':id')
@@ -90,15 +92,10 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: UpdateOwnerVehicleRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_UPDATED,
-            data: await this.vehiclesService.update(
-                actor.userId,
-                vehicleId,
-                body,
-            ),
-        };
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_UPDATED,
+            await this.vehiclesService.update(actor.userId, vehicleId, body),
+        );
     }
 
     @Post(':id/images')
@@ -108,16 +105,15 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: AddOwnerVehicleImageRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_IMAGE_ADDED,
-            data: await this.vehiclesService.addImage(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_IMAGE_ADDED,
+            await this.vehiclesService.addImage(
                 actor.userId,
                 vehicleId,
                 body.storageKey,
                 body.isPrimary,
             ),
-        };
+        );
     }
 
     @Delete(':id/images/:imageId')
@@ -131,11 +127,7 @@ export class OwnersVehiclesController {
             vehicleId,
             imageId,
         );
-        return {
-            success: true,
-            message: 'Vehicle image deleted successfully',
-            data: null,
-        };
+        return apiSuccess('Vehicle image deleted successfully', null);
     }
 
     @Patch(':id/images/:imageId/primary')
@@ -144,15 +136,14 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Param('imageId', new ParseUUIDPipe()) imageId: string,
     ) {
-        return {
-            success: true,
-            message: 'Vehicle primary image updated successfully',
-            data: await this.vehiclesService.setPrimaryImage(
+        return apiSuccess(
+            'Vehicle primary image updated successfully',
+            await this.vehiclesService.setPrimaryImage(
                 actor.userId,
                 vehicleId,
                 imageId,
             ),
-        };
+        );
     }
 
     @Put(':id/features')
@@ -161,15 +152,14 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: ReplaceOwnerVehicleFeaturesRequestDto,
     ) {
-        return {
-            success: true,
-            message: 'Vehicle features updated successfully',
-            data: await this.vehiclesService.replaceFeatures(
+        return apiSuccess(
+            'Vehicle features updated successfully',
+            await this.vehiclesService.replaceFeatures(
                 actor.userId,
                 vehicleId,
                 body.features,
             ),
-        };
+        );
     }
 
     @Post(':id/documents')
@@ -179,15 +169,14 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: AddOwnerVehicleDocumentRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_DOCUMENT_ADDED,
-            data: await this.vehiclesService.addDocument(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_DOCUMENT_ADDED,
+            await this.vehiclesService.addDocument(
                 actor.userId,
                 vehicleId,
                 body,
             ),
-        };
+        );
     }
 
     @Post(':id/submit')
@@ -196,11 +185,10 @@ export class OwnersVehiclesController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_SUBMITTED,
-            data: await this.vehiclesService.submit(actor.userId, vehicleId),
-        };
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_SUBMITTED,
+            await this.vehiclesService.submit(actor.userId, vehicleId),
+        );
     }
 
     @Patch(':id/status')
@@ -210,15 +198,14 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: UpdateOwnerVehicleStatusRequestDto,
     ) {
-        return {
-            success: true,
-            message: OWNER_RESPONSE_MESSAGES.VEHICLE_STATUS_UPDATED,
-            data: await this.vehiclesService.setStatus(
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLE_STATUS_UPDATED,
+            await this.vehiclesService.setStatus(
                 actor.userId,
                 vehicleId,
                 body.status,
             ),
-        };
+        );
     }
 
     @Post(':id/blocks')
@@ -227,17 +214,16 @@ export class OwnersVehiclesController {
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
         @Body() body: CreateVehicleAvailabilityBlockRequestDto,
     ) {
-        return {
-            success: true,
-            message: 'Availability block created successfully',
-            data: await this.vehiclesService.createBlock(
+        return apiSuccess(
+            'Availability block created successfully',
+            await this.vehiclesService.createBlock(
                 actor.userId,
                 vehicleId,
                 body.startsAt,
                 body.endsAt,
                 body.reason,
             ),
-        };
+        );
     }
 
     @Get(':id/blocks')
@@ -245,14 +231,10 @@ export class OwnersVehiclesController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) vehicleId: string,
     ) {
-        return {
-            success: true,
-            message: 'Availability blocks retrieved successfully',
-            data: await this.vehiclesService.listBlocks(
-                actor.userId,
-                vehicleId,
-            ),
-        };
+        return apiSuccess(
+            'Availability blocks retrieved successfully',
+            await this.vehiclesService.listBlocks(actor.userId, vehicleId),
+        );
     }
 
     @Delete(':id/blocks/:blockId')
@@ -266,10 +248,6 @@ export class OwnersVehiclesController {
             vehicleId,
             blockId,
         );
-        return {
-            success: true,
-            message: 'Availability block deleted successfully',
-            data: null,
-        };
+        return apiSuccess('Availability block deleted successfully', null);
     }
 }

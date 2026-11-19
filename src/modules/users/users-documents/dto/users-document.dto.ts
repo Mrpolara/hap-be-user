@@ -24,11 +24,12 @@ export class UserDocumentDto {
     documentType: UserDocument['documentType'];
 
     /**
-     * Document identification number, when applicable.
+     * Masked document identification number. Digits are not returned.
      */
     @ApiProperty({
-        description: 'Document identification number, when applicable.',
-        example: 'GJ01 20250012345',
+        description:
+            'Masked document identification number. Digits are replaced and the full number is not returned.',
+        example: 'GJ** ***********',
         nullable: true,
     })
     documentNumber: UserDocument['documentNumber'];

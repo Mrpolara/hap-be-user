@@ -1,10 +1,12 @@
 // src/database/schema/customer-documents.ts
 
+import { sql } from 'drizzle-orm';
 import {
     text,
     index,
     pgTable,
     timestamp,
+    uniqueIndex,
     uuid,
     varchar,
 } from 'drizzle-orm/pg-core';
@@ -66,5 +68,12 @@ export const userDocuments = pgTable(
             .$onUpdate(() => new Date())
             .notNull(),
     },
-    (table) => [index('user_documents_user_id_idx').on(table.userId)],
+    (table) => [
+        index('user_documents_user_id_idx').on(table.userId),
+        uniqueIndex('user_documents_user_id_document_type_idx')
+            .on(table.userId, table.documentType)
+            .where(
+                sql`${table.status} IN ('pending', 'under_review', 'verified')`,
+            ),
+    ],
 );

@@ -1,7 +1,9 @@
 // src/modules/auth/token.service.ts
 
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
+
+import { DomainException } from '@/common/exceptions/domain.exception';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
@@ -128,7 +130,11 @@ export class TokenService {
         const value = this.configService.getOrThrow<string>(name).trim();
 
         if (value.length < 32) {
-            throw new Error(`${name} must be at least 32 characters`);
+            throw new DomainException(
+                'Internal server error',
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                'CONFIGURATION_INVALID',
+            );
         }
 
         return value;

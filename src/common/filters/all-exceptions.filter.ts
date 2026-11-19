@@ -1,51 +1,17 @@
-// src/common/filters/all-exceptions.filter.ts
-
-import {
-    ArgumentsHost,
-    Catch,
-    ExceptionFilter,
-    HttpException,
-    HttpStatus,
-} from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
-type ExceptionResponse = {
-    message?: string | string[];
-    error?: string;
-    retryAfter?: number;
-};
+import type { ApiErrorBody } from '@/common/http/api-envelope';
+import { mapException } from '@/common/http/exception-envelope';
 
-type ErrorResponse = {
-    success: false;
-    message: string;
-};
-
-const getExceptionMessage = (exception: HttpException): string => {
-    const response = exception.getResponse();
-
-    if (typeof response === 'string') {
-        return response;
-    }
-
-    if (typeof response !== 'object' || response === null) {
-        return exception.message;
-    }
-
-    const body = response as ExceptionResponse;
-
-    if (Array.isArray(body.message)) {
-        return body.message[0] ?? exception.message;
-    }
-
-    if (typeof body.message === 'string') {
-        return body.message;
-    }
-
-    return exception.message;
-};
-
+/*
+ * Owns every HTTP error body.
+ * Controllers and services do not catch domain failures to reshape them.
+ * Unexpected errors are logged without the exception message, which may contain
+ * request data or secrets. The client receives only the stable envelope.
+ */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
     constructor(
@@ -57,45 +23,35 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     catch(exception: unknown, host: ArgumentsHost): void {
         const ctx = host.switchToHttp();
-
         const request = ctx.getRequest<FastifyRequest>();
-
         const reply = ctx.getResponse<FastifyReply>();
+        const mapped = mapException(exception);
 
-        const isHttpException = exception instanceof HttpException;
-
-        const statusCode: HttpStatus = isHttpException
-            ? exception.getStatus()
-            : HttpStatus.INTERNAL_SERVER_ERROR;
-
-        const message = isHttpException
-            ? getExceptionMessage(exception)
-            : 'Internal server error';
-
-        if (
-            !isHttpException ||
-            statusCode >= HttpStatus.INTERNAL_SERVER_ERROR
-        ) {
+        if (mapped.log) {
             this.logger.error(
                 {
                     method: request.method,
-                    statusCode,
+                    statusCode: mapped.statusCode,
                 },
                 'Unhandled application exception',
             );
         }
 
-        if (isHttpException && statusCode === HttpStatus.TOO_MANY_REQUESTS) {
-            const body = exception.getResponse() as ExceptionResponse;
-            if (Number.isSafeInteger(body.retryAfter) && body.retryAfter! > 0)
-                reply.header('Retry-After', body.retryAfter!);
+        if (mapped.retryAfter !== undefined) {
+            reply.header('Retry-After', mapped.retryAfter);
         }
 
-        const response: ErrorResponse = {
+        const response: ApiErrorBody = {
             success: false,
-            message,
+            message: mapped.message,
+            code: mapped.code,
+            ...(mapped.data !== undefined ? { data: mapped.data } : {}),
         };
 
-        this.httpAdapterHost.httpAdapter.reply(reply, response, statusCode);
+        this.httpAdapterHost.httpAdapter.reply(
+            reply,
+            response,
+            mapped.statusCode,
+        );
     }
 }

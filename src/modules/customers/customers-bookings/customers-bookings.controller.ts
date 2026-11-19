@@ -1,5 +1,6 @@
 // src/modules/customers/customers-bookings/customers-bookings.controller.ts
 
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Controller,
     Get,
@@ -24,10 +25,9 @@ import type { CustomerBookingsListResponse } from './customers-bookings.types';
 import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 
-/**
- * Handles authenticated customer booking endpoints.
- *
- * Provides access to bookings belonging to the authenticated customer.
+/*
+ * Legacy customer booking list. The canonical list is /api/v1/bookings.
+ * Default-deny JWT, repeated here with JwtAuthGuard. Rows are scoped to the caller.
  */
 @ApiTags('Customer Bookings')
 @ApiBearerAuth()
@@ -41,12 +41,6 @@ export class CustomersBookingsController {
         private readonly customersBookingsService: CustomersBookingsService,
     ) {}
 
-    /**
-     * Retrieves all bookings belonging to the authenticated customer.
-     *
-     * @param user Authenticated user.
-     * @returns The customer's bookings.
-     */
     @Get()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
@@ -69,11 +63,9 @@ export class CustomersBookingsController {
             user.userId,
         );
 
-        return {
-            success: true,
-            message:
-                CUSTOMER_BOOKING_RESPONSE_MESSAGES.CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY,
-            data: bookings,
-        };
+        return apiSuccess(
+            CUSTOMER_BOOKING_RESPONSE_MESSAGES.CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY,
+            bookings,
+        );
     }
 }

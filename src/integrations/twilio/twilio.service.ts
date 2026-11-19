@@ -1,19 +1,17 @@
 // src/integrations/twilio/twilio.service.ts
 
-import {
-    HttpException,
-    HttpStatus,
-    Inject,
-    Injectable,
-    OnModuleInit,
-    InternalServerErrorException,
-    UnauthorizedException,
-} from '@nestjs/common';
+import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import twilio from 'twilio';
 import { timingSafeEqual } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
+import {
+    IntegrationFailureException,
+    IntegrationNotConfiguredException,
+    RateLimitError,
+    UnauthorizedError,
+} from '@/common/exceptions/domain.exception';
 import { TWILIO_CLIENT, TwilioVerifyChannel } from './twilio.constants';
 import { twilioConfig } from './twilio.config';
 import { TwilioVerificationResult } from './twilio.types';
@@ -52,15 +50,15 @@ export class TwilioService implements OnModuleInit {
      * @param channel Twilio Verify channel used to deliver the code.
      * @returns Twilio verification request details.
      * @throws Error When the Twilio Verify Service SID is not configured.
-     * @throws HttpException When Twilio rate-limits the request.
-     * @throws InternalServerErrorException When Twilio verification fails unexpectedly.
+     * @throws RateLimitError When Twilio rate-limits the request.
+     * @throws IntegrationFailureException When Twilio verification fails unexpectedly.
      */
     async sendVerification(
         phoneE164: string,
         channel: TwilioVerifyChannel,
     ): Promise<TwilioVerificationResult> {
         if (!this.config.verifyServiceSid)
-            throw new Error('Twilio environment variable not found');
+            throw new IntegrationNotConfiguredException();
 
         if (this.configService.getOrThrow<boolean>('STATIC_OTP_ENABLED'))
             return {
@@ -87,14 +85,11 @@ export class TwilioService implements OnModuleInit {
                 'status' in error &&
                 error.status === 429
             )
-                throw new HttpException(
+                throw new RateLimitError(
                     'Too many OTP requests. Please try again after some time.',
-                    HttpStatus.TOO_MANY_REQUESTS,
                 );
 
-            throw new InternalServerErrorException('Unable to send OTP', {
-                cause: error,
-            });
+            throw new IntegrationFailureException('Unable to send OTP', error);
         }
     }
 
@@ -105,16 +100,16 @@ export class TwilioService implements OnModuleInit {
      * @param code Verification code submitted by the user.
      * @returns Twilio verification result.
      * @throws Error When the Twilio Verify Service SID is not configured.
-     * @throws UnauthorizedException When the OTP is invalid or expired.
-     * @throws HttpException When the maximum OTP verification attempts are reached.
-     * @throws InternalServerErrorException When Twilio verification fails unexpectedly.
+     * @throws UnauthorizedError When the OTP is invalid or expired.
+     * @throws RateLimitError When the maximum OTP verification attempts are reached.
+     * @throws IntegrationFailureException When Twilio verification fails unexpectedly.
      */
     async verifyCode(
         phoneE164: string,
         code: string,
     ): Promise<TwilioVerificationResult> {
         if (!this.config.verifyServiceSid)
-            throw new Error('Twilio environment variable not found');
+            throw new IntegrationNotConfiguredException();
 
         if (this.configService.getOrThrow<boolean>('STATIC_OTP_ENABLED')) {
             const digits = phoneE164.replace(/^\+/, '');
@@ -126,7 +121,7 @@ export class TwilioService implements OnModuleInit {
                 submitted.length !== expected.length ||
                 !timingSafeEqual(submitted, expected)
             ) {
-                throw new UnauthorizedException('Invalid or expired OTP');
+                throw new UnauthorizedError('Invalid or expired OTP');
             }
             return { sid: '', status: 'approved' };
         }
@@ -150,7 +145,7 @@ export class TwilioService implements OnModuleInit {
                 'code' in error &&
                 error.code === 20404
             )
-                throw new UnauthorizedException('Invalid or expired OTP');
+                throw new UnauthorizedError('Invalid or expired OTP');
 
             if (
                 typeof error === 'object' &&
@@ -158,9 +153,8 @@ export class TwilioService implements OnModuleInit {
                 'code' in error &&
                 error.code === 60202
             )
-                throw new HttpException(
+                throw new RateLimitError(
                     'Too many OTP verification attempts. Please try again later.',
-                    HttpStatus.TOO_MANY_REQUESTS,
                 );
 
             if (
@@ -169,14 +163,14 @@ export class TwilioService implements OnModuleInit {
                 'status' in error &&
                 error.status === 429
             )
-                throw new HttpException(
+                throw new RateLimitError(
                     'Too many OTP verification requests. Please try again later.',
-                    HttpStatus.TOO_MANY_REQUESTS,
                 );
 
-            throw new InternalServerErrorException('Unable to verify OTP', {
-                cause: error,
-            });
+            throw new IntegrationFailureException(
+                'Unable to verify OTP',
+                error,
+            );
         }
     }
 }

@@ -1,13 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import {
-    BadRequestException,
-    Inject,
-    Injectable,
-    NotFoundException,
-} from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Pool } from 'pg';
 
+import {
+    NotFoundError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
 import { PG_POOL } from '@/database/database.constants';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import { DiscoveryQueryDto } from './dto/discovery-query.dto';
@@ -24,7 +23,6 @@ type VehicleRow = {
     seating_capacity: number;
     color: string;
     daily_rate: string;
-    hourly_rate: string | null;
     security_deposit: string;
     vehicle_type: string;
     transmission: string;
@@ -61,6 +59,8 @@ type NormalizedQuery = {
 @Injectable()
 export class VehiclesService {
     constructor(
+        // Documented discovery SQL exception: earthdistance filters and signed
+        // cursors are not expressed through the repository layer.
         @Inject(PG_POOL) private readonly pool: Pool,
         private readonly config: ConfigService,
         private readonly storage: FirebaseStorageService,
@@ -95,7 +95,7 @@ export class VehiclesService {
             vehicleId: id,
         });
         const row = rows[0];
-        if (!row) throw new NotFoundException('Vehicle not found');
+        if (!row) throw new NotFoundError('Vehicle not found');
         return this.toResponse(row);
     }
 
@@ -106,12 +106,10 @@ export class VehiclesService {
             hasCoordinates &&
             (query.lat === undefined || query.lng === undefined)
         ) {
-            throw new BadRequestException(
-                'lat and lng must be provided together',
-            );
+            throw new ValidationError('lat and lng must be provided together');
         }
         if (query.radiusKm !== undefined && !hasCoordinates) {
-            throw new BadRequestException('radiusKm requires lat and lng');
+            throw new ValidationError('radiusKm requires lat and lng');
         }
         const defaultRadius = this.config.getOrThrow<number>(
             'DISCOVERY_DEFAULT_RADIUS_KM',
@@ -123,9 +121,7 @@ export class VehiclesService {
             ? (query.radiusKm ?? defaultRadius)
             : undefined;
         if (radiusKm !== undefined && radiusKm > maxRadius) {
-            throw new BadRequestException(
-                `radiusKm must not exceed ${maxRadius}`,
-            );
+            throw new ValidationError(`radiusKm must not exceed ${maxRadius}`);
         }
         const hasAvailability =
             query.startAt !== undefined || query.endAt !== undefined;
@@ -133,22 +129,20 @@ export class VehiclesService {
         let endAt: Date | undefined;
         if (hasAvailability) {
             if (!query.startAt || !query.endAt)
-                throw new BadRequestException(
+                throw new ValidationError(
                     'startAt and endAt must be provided together',
                 );
             startAt = new Date(query.startAt);
             endAt = new Date(query.endAt);
             if (startAt.getTime() < Date.now())
-                throw new BadRequestException(
-                    'startAt must not be in the past',
-                );
+                throw new ValidationError('startAt must not be in the past');
             if (endAt <= startAt)
-                throw new BadRequestException('endAt must be after startAt');
+                throw new ValidationError('endAt must be after startAt');
             const maxDays = this.config.getOrThrow<number>(
                 'DISCOVERY_MAX_AVAILABILITY_DAYS',
             );
             if (endAt.getTime() - startAt.getTime() > maxDays * 86_400_000) {
-                throw new BadRequestException(
+                throw new ValidationError(
                     `Availability range must not exceed ${maxDays} days`,
                 );
             }
@@ -158,12 +152,12 @@ export class VehiclesService {
             query.maxPrice !== undefined &&
             query.minPrice > query.maxPrice
         ) {
-            throw new BadRequestException('minPrice must not exceed maxPrice');
+            throw new ValidationError('minPrice must not exceed maxPrice');
         }
         const sort = (query.sort ??
             (hasCoordinates ? 'distance_asc' : 'newest')) as DiscoverySort;
         if (sort === 'distance_asc' && !hasCoordinates)
-            throw new BadRequestException('distance_asc requires lat and lng');
+            throw new ValidationError('distance_asc requires lat and lng');
         return {
             ...query,
             limit: query.limit ?? 20,
@@ -238,7 +232,7 @@ export class VehiclesService {
             : '';
         const query = `WITH filtered AS (
             SELECT v.id, v.owner_id, v.brand, v.model, v.manufacturing_year, v.seating_capacity, v.color,
-                v.daily_rate, v.hourly_rate, v.security_deposit, v.vehicle_type, v.transmission, v.fuel_type,
+                v.daily_rate, v.security_deposit, v.vehicle_type, v.transmission, v.fuel_type,
                 v.area, v.city_id, c.name AS city_name, c.state AS city_state, v.created_at,
                 primary_image.storage_key, ${distance} AS distance_km,
                 COALESCE(ratings.rating, 0)::text AS rating,
@@ -315,7 +309,6 @@ export class VehiclesService {
             transmission: row.transmission,
             fuelType: row.fuel_type,
             dailyRate: row.daily_rate,
-            hourlyRate: row.hourly_rate,
             securityDeposit: row.security_deposit,
             area: row.area,
             city: {
@@ -364,7 +357,7 @@ export class VehiclesService {
             extra ||
             !this.signaturesMatch(payload, signature)
         )
-            throw new BadRequestException('Cursor is invalid');
+            throw new ValidationError('Cursor is invalid');
         try {
             const parsed = JSON.parse(
                 Buffer.from(payload, 'base64url').toString('utf8'),
@@ -375,10 +368,11 @@ export class VehiclesService {
                 typeof parsed.id !== 'string' ||
                 !this.isCursorKey(parsed.key)
             )
-                throw new Error('invalid');
+                throw new ValidationError('Cursor is invalid');
             return parsed;
-        } catch {
-            throw new BadRequestException('Cursor is invalid');
+        } catch (error) {
+            if (error instanceof ValidationError) throw error;
+            throw new ValidationError('Cursor is invalid');
         }
     }
 

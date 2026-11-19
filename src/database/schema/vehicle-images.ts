@@ -1,5 +1,6 @@
 // src/database/schema/vehicle-images.ts
 
+import { sql } from 'drizzle-orm';
 import {
     boolean,
     uniqueIndex,
@@ -43,6 +44,9 @@ export const vehicleImages = pgTable(
             table.vehicleId,
             table.sortOrder,
         ),
+        uniqueIndex('vehicle_images_vehicle_id_is_primary_idx')
+            .on(table.vehicleId)
+            .where(sql`${table.isPrimary}`),
         index('vehicle_images_vehicle_id_idx').on(table.vehicleId),
     ],
 );

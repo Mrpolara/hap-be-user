@@ -1,24 +1,27 @@
-// src/health/health.service.ts
-
-import { Pool } from 'pg';
-import { Inject, Injectable } from '@nestjs/common';
+/*
+ * Readiness check against Postgres. The indicator times out at one second
+ * so a stuck database fails the probe instead of hanging the process.
+ */
+import { Injectable } from '@nestjs/common';
 import { HealthIndicatorService } from '@nestjs/terminus';
 
-import { PG_POOL } from '@/database/database.constants';
+import { HealthRepository } from './health.repository';
 
 @Injectable()
 export class HealthService {
     constructor(
-        @Inject(PG_POOL)
-        private readonly pool: Pool,
+        private readonly health: HealthRepository,
         private readonly healthIndicatorService: HealthIndicatorService,
     ) {}
 
+    /*
+     * Runs SELECT 1 through the repository. Failure fails the Terminus check.
+     */
     checkDatabase() {
         return this.healthIndicatorService
             .check('database')
             .attempt(async () => {
-                await this.pool.query('SELECT 1');
+                await this.health.ping();
             })
             .withTimeout(1000);
     }

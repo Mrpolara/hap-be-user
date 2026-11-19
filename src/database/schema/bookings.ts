@@ -1,9 +1,13 @@
-// src/database/schema/bookings.ts
-
+/*
+ * Booking row. Money, tax, cancellation fee, and dispute window are snapshots.
+ * Historical bookings keep the snapshot even if platform_settings change later.
+ * commission_bps_snapshot is reserved and is not deducted in v1.
+ */
 import {
     check,
     char,
     index,
+    integer,
     numeric,
     pgTable,
     timestamp,
@@ -90,13 +94,24 @@ export const bookings = pgTable(
         }).notNull(),
         currency: char('currency', { length: 3 }).default('INR').notNull(),
         taxRateSnapshot: numeric('tax_rate_snapshot'),
-        hourlyRateSnapshot: numeric('hourly_rate_snapshot', {
-            precision: 12,
-            scale: 2,
-        }),
         dailyRateSnapshot: numeric('daily_rate_snapshot', {
             precision: 12,
             scale: 2,
+        }),
+        cancellationFeeBps: integer('cancellation_fee_bps')
+            .notNull()
+            .default(0),
+        /*
+         * FUTURE(HAP-commission): reserved. Do not deduct this from owner payouts in v1.
+         * When product sets commission_bps, snapshot it here at payment capture time.
+         * Do not invent a rate.
+         */
+        commissionBpsSnapshot: integer('commission_bps_snapshot'),
+        disputeWindowDaysSnapshot: integer('dispute_window_days_snapshot')
+            .notNull()
+            .default(7),
+        paymentDeadlineAt: timestamp('payment_deadline_at', {
+            withTimezone: true,
         }),
         cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
         cancelledBy: uuid('cancelled_by').references(() => users.id, {
@@ -107,7 +122,7 @@ export const bookings = pgTable(
         }),
 
         status: bookingStatusEnum('status')
-            .default('pending_payment')
+            .default('pending_owner_approval')
             .notNull(),
 
         createdAt: timestamp('created_at', {
@@ -137,7 +152,21 @@ export const bookings = pgTable(
             ),
         check(
             'bookings_time_check',
-            sql`${table.endTime} > ${table.startTime}`,
+            sql`${table.endTime} >= ${table.startTime} + interval '24 hours'`,
         ),
+        check(
+            'bookings_cancellation_fee_bps_check',
+            sql`${table.cancellationFeeBps} BETWEEN 0 AND 10000`,
+        ),
+        check(
+            'bookings_commission_bps_snapshot_check',
+            sql`${table.commissionBpsSnapshot} IS NULL OR ${table.commissionBpsSnapshot} BETWEEN 0 AND 10000`,
+        ),
+        check(
+            'bookings_dispute_window_check',
+            sql`${table.disputeWindowDaysSnapshot} >= 0`,
+        ),
+        // Exclusion constraint bookings_no_overlap is appended in the baseline
+        // SQL. drizzle-orm 0.45 has no exclusion-constraint builder.
     ],
 );

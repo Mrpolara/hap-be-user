@@ -1,15 +1,14 @@
 // src/modules/auth/auth.service.ts
 
-import {
-    BadRequestException,
-    ForbiddenException,
-    Inject,
-    Injectable,
-    UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 
+import {
+    ForbiddenError,
+    UnauthorizedError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
 import { TwilioService } from '@/integrations/twilio/twilio.service';
 import { UsersService } from '@/modules/users/users.service';
 
@@ -17,11 +16,8 @@ import { SessionRepository } from './session.repository';
 import { AuthRateLimitsService } from './auth-rate-limits.service';
 import { TokenService } from './token.service';
 
-import { DRIZZLE_DB } from '@/database/database.constants';
-import type {
-    DrizzleDb,
-    DrizzleDbOrTx,
-} from '@/database/database-drizzle.types';
+import { DatabaseTransaction } from '@/database/database-transaction.service';
+import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
 
 import type {
     AuthenticateResult,
@@ -43,8 +39,7 @@ import type {
 @Injectable()
 export class AuthService {
     constructor(
-        @Inject(DRIZZLE_DB)
-        private readonly db: DrizzleDb,
+        private readonly database: DatabaseTransaction,
         private readonly twilioService: TwilioService,
         private readonly usersService: UsersService,
         private readonly sessionRepository: SessionRepository,
@@ -73,7 +68,7 @@ export class AuthService {
      * @param countryCode International country calling code.
      * @param phoneNumber National phone number.
      * @returns Normalized phone number details.
-     * @throws BadRequestException When the phone number is invalid.
+     * @throws ValidationError When the phone number is invalid.
      */
     private normalizePhone(
         countryCode: string,
@@ -88,7 +83,7 @@ export class AuthService {
         );
 
         if (!parsed || !parsed.isValid())
-            throw new BadRequestException('Invalid phone number');
+            throw new ValidationError('Invalid phone number');
 
         return {
             countryCode: parsed.countryCallingCode,
@@ -112,10 +107,10 @@ export class AuthService {
      */
     private async createAuthenticatedSession(
         userId: string,
-        db: DrizzleDbOrTx = this.db,
+        db: DrizzleDbOrTx,
     ): Promise<TokenPair & { sessionId: string }> {
         if (await this.usersService.isSuspended(userId, db))
-            throw new ForbiddenException('User is suspended');
+            throw new ForbiddenError('User is suspended');
         const sessionId = randomUUID();
 
         const tokenPair: TokenPair = await this.tokenService.generateTokenPair(
@@ -171,12 +166,12 @@ export class AuthService {
      * @param countryCode International country calling code.
      * @param phoneNumber National phone number.
      * @param channel OTP delivery channel.
-     * @throws BadRequestException When the phone number is invalid.
+     * @throws ValidationError When the phone number is invalid.
      */
     async sendOtp(
         countryCode: string,
         phoneNumber: string,
-        channel: 'sms' | 'whatsapp',
+        channel: 'sms',
     ): Promise<void> {
         const phone = this.normalizePhone(countryCode, phoneNumber);
 
@@ -196,7 +191,7 @@ export class AuthService {
      * @param phoneNumber Mobile number without the country code.
      * @param code One-time password received by the customer.
      * @returns The authenticated user, customer profile, and session tokens.
-     * @throws UnauthorizedException When the OTP is invalid or expired.
+     * @throws UnauthorizedError When the OTP is invalid or expired.
      */
     async verifyOtp(
         countryCode: string,
@@ -212,9 +207,9 @@ export class AuthService {
         );
 
         if (verification.status !== 'approved')
-            throw new UnauthorizedException('Invalid or expired OTP');
+            throw new UnauthorizedError('Invalid or expired OTP');
 
-        return this.db.transaction(async (tx) => {
+        return this.database.transaction(async (tx) => {
             const { user, created } =
                 await this.usersService.findOrCreateByPhone(phone, tx);
 
@@ -240,7 +235,7 @@ export class AuthService {
      *
      * @param refreshToken Current refresh token.
      * @returns Authenticated user information and new token pair.
-     * @throws UnauthorizedException When the token or session is invalid.
+     * @throws UnauthorizedError When the token or session is invalid.
      */
     async refresh(refreshToken: string): Promise<AuthenticateResult> {
         let payload: RefreshTokenPayload;
@@ -248,22 +243,22 @@ export class AuthService {
         try {
             payload = await this.tokenService.verifyRefreshToken(refreshToken);
         } catch {
-            throw new UnauthorizedException('Invalid refresh token');
+            throw new UnauthorizedError('Invalid refresh token');
         }
 
         if (payload.type !== 'refresh' || !payload.sub || !payload.sid)
-            throw new UnauthorizedException('Invalid refresh token');
+            throw new UnauthorizedError('Invalid refresh token');
 
         const session = await this.sessionRepository.findActiveById(
             payload.sid,
         );
 
         if (!session || session.userId !== payload.sub)
-            throw new UnauthorizedException('Session is invalid or revoked');
+            throw new UnauthorizedError('Session is invalid or revoked');
 
         const user = await this.usersService.findById(payload.sub);
 
-        if (!user) throw new UnauthorizedException('User not found');
+        if (!user) throw new UnauthorizedError('User not found');
 
         // A storage signing failure must leave the current refresh token valid.
         const userResponse = await this.usersService.toResponse(user);
@@ -284,9 +279,7 @@ export class AuthService {
         );
 
         if (!rotatedSession)
-            throw new UnauthorizedException(
-                'Refresh token has already been used',
-            );
+            throw new UnauthorizedError('Refresh token has already been used');
 
         return {
             user: userResponse,

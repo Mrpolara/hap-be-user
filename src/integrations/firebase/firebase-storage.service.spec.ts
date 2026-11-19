@@ -1,9 +1,9 @@
 import { ConfigService } from '@nestjs/config';
 import {
-    BadRequestException,
-    NotFoundException,
-    ServiceUnavailableException,
-} from '@nestjs/common';
+    NotFoundError,
+    ServiceUnavailableError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
 import { FirebaseStorageService } from './firebase-storage.service';
 
 const actor = 'c521e908-4f7d-4c9b-b1a4-73a4551a5ec4';
@@ -75,14 +75,14 @@ describe('Firebase private storage', () => {
         async (type) => {
             await expect(
                 service.issueUpload(actor, 'document', type),
-            ).rejects.toBeInstanceOf(BadRequestException);
+            ).rejects.toBeInstanceOf(ValidationError);
             expect(bucket.file).not.toHaveBeenCalled();
         },
     );
     it('rejects PDF profile upload', async () => {
         await expect(
             service.issueUpload(actor, 'profile', 'application/pdf'),
-        ).rejects.toBeInstanceOf(BadRequestException);
+        ).rejects.toBeInstanceOf(ValidationError);
     });
     it.each([
         key.replace(actor, 'other-user'),
@@ -95,10 +95,10 @@ describe('Firebase private storage', () => {
         async (invalid) => {
             await expect(
                 service.validateObject(actor, invalid, 'document'),
-            ).rejects.toBeInstanceOf(NotFoundException);
+            ).rejects.toBeInstanceOf(NotFoundError);
             await expect(
                 service.signedRead(actor, invalid, 'document'),
-            ).rejects.toBeInstanceOf(NotFoundException);
+            ).rejects.toBeInstanceOf(NotFoundError);
             expect(bucket.file).not.toHaveBeenCalled();
         },
     );
@@ -131,7 +131,7 @@ describe('Firebase private storage', () => {
             ]);
             await expect(
                 service.validateObject(actor, key, 'document'),
-            ).rejects.toBeInstanceOf(BadRequestException);
+            ).rejects.toBeInstanceOf(ValidationError);
             expect(file.download).not.toHaveBeenCalled();
         },
     );
@@ -139,7 +139,7 @@ describe('Firebase private storage', () => {
         file.download.mockResolvedValue([Buffer.from('<script>')]);
         await expect(
             service.validateObject(actor, key, 'document'),
-        ).rejects.toBeInstanceOf(BadRequestException);
+        ).rejects.toBeInstanceOf(ValidationError);
     });
     it('returns safe missing-object error and hides storage credentials on other failures', async () => {
         file.getMetadata.mockRejectedValueOnce({
@@ -156,7 +156,7 @@ describe('Firebase private storage', () => {
         file.getSignedUrl.mockRejectedValue(new Error('secret-key'));
         await expect(
             service.issueUpload(actor, 'document', 'image/jpeg'),
-        ).rejects.toBeInstanceOf(ServiceUnavailableException);
+        ).rejects.toBeInstanceOf(ServiceUnavailableError);
     });
     it('signs attachment reads for five minutes without permanent download tokens', async () => {
         const now = Date.now();

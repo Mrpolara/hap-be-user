@@ -13,13 +13,11 @@ export class DiscoveryRateLimitsGuard implements CanActivate {
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
-        if (
-            !this.reflector.get<boolean>(
-                DISCOVERY_RATE_LIMITED_KEY,
-                context.getHandler(),
-            )
-        )
-            return true;
+        const limited = this.reflector.getAllAndOverride<boolean>(
+            DISCOVERY_RATE_LIMITED_KEY,
+            [context.getHandler(), context.getClass()],
+        );
+        if (!limited) return true;
         const request = context.switchToHttp().getRequest<FastifyRequest>();
         await this.limits.consume('discoveryIp', request.ip);
         return true;

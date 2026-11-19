@@ -64,7 +64,6 @@ export const vehicles = pgTable(
             scale: 2,
         }).notNull(),
 
-        hourlyRate: numeric('hourly_rate', { precision: 12, scale: 2 }),
         securityDeposit: numeric('security_deposit', {
             precision: 12,
             scale: 2,
@@ -73,7 +72,6 @@ export const vehicles = pgTable(
             .notNull(),
         latitude: numeric('latitude', { precision: 9, scale: 6 }),
         longitude: numeric('longitude', { precision: 9, scale: 6 }),
-        instantBook: boolean('instant_book').default(true).notNull(),
         commercialUse: boolean('commercial_use').default(false).notNull(),
         submittedAt: timestamp('submitted_at', { withTimezone: true }),
         reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
@@ -127,7 +125,6 @@ export const vehicles = pgTable(
             table.registrationNumberNormalized,
         ),
         check('vehicles_daily_rate_check', sql`${table.dailyRate} > 0`),
-        check('vehicles_hourly_rate_check', sql`${table.hourlyRate} >= 0`),
         check(
             'vehicles_security_deposit_check',
             sql`${table.securityDeposit} >= 0`,
@@ -148,5 +145,13 @@ export const vehicles = pgTable(
             'vehicles_location_check',
             sql`${table.status} = 'draft' OR (${table.latitude} IS NOT NULL AND ${table.longitude} IS NOT NULL AND ${table.cityId} IS NOT NULL)`,
         ),
+        index('vehicles_location_earth_idx')
+            .using(
+                'gist',
+                sql`ll_to_earth(${table.latitude}::float8, ${table.longitude}::float8)`,
+            )
+            .where(
+                sql`${table.status} = 'active' AND ${table.latitude} IS NOT NULL AND ${table.longitude} IS NOT NULL`,
+            ),
     ],
 );

@@ -17,6 +17,7 @@ import { RolesGuard } from './guards/roles.guard';
 import { JwtStrategy } from './jwt.strategy';
 import { SessionRepository } from './session.repository';
 import { TokenService } from './token.service';
+import { AuthRateLimitsRepository } from './auth-rate-limits.repository';
 import { AuthRateLimitsService } from './auth-rate-limits.service';
 
 /**
@@ -46,6 +47,7 @@ import { AuthRateLimitsService } from './auth-rate-limits.service';
         { provide: APP_GUARD, useExisting: JwtAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
         JwtStrategy,
+        AuthRateLimitsRepository,
         AuthRateLimitsService,
     ],
     exports: [AuthService, JwtAuthGuard, AuthRateLimitsService],

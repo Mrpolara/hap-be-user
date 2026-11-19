@@ -1,9 +1,11 @@
 // src/modules/auth/jwt.strategy.ts
 
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+
+import { UnauthorizedError } from '@/common/exceptions/domain.exception';
 
 import type { AccessTokenPayload, AuthenticatedUser } from './auth.types';
 import { SessionRepository } from './session.repository';
@@ -33,18 +35,18 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
      *
      * @param payload Decoded JWT access-token payload.
      * @returns Authenticated user context attached to the request.
-     * @throws UnauthorizedException When the token payload or session is invalid.
+     * @throws UnauthorizedError When the token payload or session is invalid.
      */
     async validate(payload: AccessTokenPayload): Promise<AuthenticatedUser> {
         if (payload.type !== 'access' || !payload.sub || !payload.sid)
-            throw new UnauthorizedException('Invalid access token');
+            throw new UnauthorizedError('Invalid access token');
 
         const session = await this.sessionRepository.findActiveById(
             payload.sid,
         );
 
         if (!session || session.userId !== payload.sub)
-            throw new UnauthorizedException('Session is invalid or revoked');
+            throw new UnauthorizedError('Session is invalid or revoked');
 
         return {
             userId: payload.sub,

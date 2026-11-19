@@ -1,15 +1,16 @@
-import {
-    BadRequestException,
-    Injectable,
-    NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
+import {
+    NotFoundError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 
 import type { CreateOwnerVehicleRequestDto } from './dto/request/create-owner-vehicle.request.dto';
 import type { UpdateOwnerVehicleRequestDto } from './dto/request/update-owner-vehicle.request.dto';
 import type { OwnerVehicleFeatureRequestDto } from './dto/request/replace-owner-vehicle-features.request.dto';
 import type { VehicleUploadPurpose } from '@/integrations/firebase/firebase-storage.service';
+import { maskDocumentNumber } from '@/common/security/mask-document-number';
 import { OwnersVehiclesRepository } from './owners-vehicles.repository';
 
 @Injectable()
@@ -30,7 +31,7 @@ export class OwnersVehiclesService {
 
     async findOwned(ownerId: string, vehicleId: string) {
         const vehicle = await this.repository.findOwned(vehicleId, ownerId);
-        if (!vehicle) throw new NotFoundException('Vehicle not found');
+        if (!vehicle) throw new NotFoundError('Vehicle not found');
         return vehicle;
     }
 
@@ -60,7 +61,7 @@ export class OwnersVehiclesService {
                 vehicle.status,
             )
         )
-            throw new BadRequestException(
+            throw new ValidationError(
                 'Vehicle cannot be edited while under review',
             );
         const updated = await this.repository.updateOwned(vehicleId, ownerId, {
@@ -72,7 +73,7 @@ export class OwnersVehiclesService {
                     ? undefined
                     : String(data.longitude),
         });
-        if (!updated) throw new NotFoundException('Vehicle not found');
+        if (!updated) throw new NotFoundError('Vehicle not found');
         if (
             vehicle.status === 'active' &&
             data.registrationNumber !== undefined
@@ -127,6 +128,7 @@ export class OwnersVehiclesService {
             documentNumber: data.documentNumber ?? null,
             expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
         });
+        document.documentNumber = maskDocumentNumber(document.documentNumber);
         if (vehicle.status === 'active')
             await this.repository.updateOwned(vehicleId, ownerId, {
                 status: 'pending_verification',
@@ -141,12 +143,10 @@ export class OwnersVehiclesService {
     async submit(ownerId: string, vehicleId: string) {
         const vehicle = await this.findOwned(ownerId, vehicleId);
         if (!['draft', 'rejected'].includes(vehicle.status))
-            throw new BadRequestException('Vehicle cannot be submitted');
+            throw new ValidationError('Vehicle cannot be submitted');
         const artifacts = await this.repository.findArtifacts(vehicleId);
         if (!artifacts.images.some((image) => image.isPrimary))
-            throw new BadRequestException(
-                'A primary vehicle image is required',
-            );
+            throw new ValidationError('A primary vehicle image is required');
         const required = ['rc', 'insurance', 'puc'];
         if (vehicle.commercialUse) required.push('commercial_permit');
         if (
@@ -163,9 +163,7 @@ export class OwnersVehiclesService {
                     ),
             )
         )
-            throw new BadRequestException(
-                'Required vehicle documents are missing',
-            );
+            throw new ValidationError('Required vehicle documents are missing');
         return this.repository.updateOwned(vehicleId, ownerId, {
             status: 'pending_verification',
             submittedAt: new Date(),
@@ -185,9 +183,7 @@ export class OwnersVehiclesService {
             (vehicle.status === 'active' && status === 'inactive') ||
             (vehicle.status === 'inactive' && status === 'active')
         ))
-            throw new BadRequestException(
-                'Vehicle status transition is invalid',
-            );
+            throw new ValidationError('Vehicle status transition is invalid');
         return this.repository.updateOwned(vehicleId, ownerId, { status });
     }
 
@@ -202,7 +198,7 @@ export class OwnersVehiclesService {
         const start = new Date(startsAt);
         const end = new Date(endsAt);
         if (end <= start)
-            throw new BadRequestException('Block end must be after start');
+            throw new ValidationError('Block end must be after start');
         return this.repository.createBlock(
             vehicleId,
             ownerId,
@@ -220,19 +216,19 @@ export class OwnersVehiclesService {
     async deleteBlock(ownerId: string, vehicleId: string, blockId: string) {
         await this.findOwned(ownerId, vehicleId);
         const block = await this.repository.deleteBlock(vehicleId, blockId);
-        if (!block) throw new NotFoundException('Availability block not found');
+        if (!block) throw new NotFoundError('Availability block not found');
     }
 
     async deleteImage(ownerId: string, vehicleId: string, imageId: string) {
         await this.findOwned(ownerId, vehicleId);
         const image = await this.repository.deleteImage(vehicleId, imageId);
-        if (!image) throw new NotFoundException('Vehicle image not found');
+        if (!image) throw new NotFoundError('Vehicle image not found');
     }
 
     async setPrimaryImage(ownerId: string, vehicleId: string, imageId: string) {
         await this.findOwned(ownerId, vehicleId);
         const image = await this.repository.setPrimaryImage(vehicleId, imageId);
-        if (!image) throw new NotFoundException('Vehicle image not found');
+        if (!image) throw new NotFoundError('Vehicle image not found');
         return image;
     }
 
@@ -244,13 +240,13 @@ export class OwnersVehiclesService {
         await this.findOwned(ownerId, vehicleId);
         const ids = features.map((feature) => feature.extraFeatureId);
         if (ids.length !== new Set(ids).size)
-            throw new BadRequestException('Features must be unique');
+            throw new ValidationError('Features must be unique');
         const result = await this.repository.replaceFeatures(
             vehicleId,
             features.map((feature) => ({ vehicleId, ...feature })),
         );
         if (!result)
-            throw new BadRequestException('Feature is inactive or missing');
+            throw new ValidationError('Feature is inactive or missing');
         return result;
     }
 

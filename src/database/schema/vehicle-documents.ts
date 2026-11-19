@@ -1,6 +1,14 @@
 // src/database/schema/vehicle-documents.ts
 
-import { index, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+    index,
+    pgTable,
+    timestamp,
+    uniqueIndex,
+    uuid,
+    varchar,
+} from 'drizzle-orm/pg-core';
 
 import { documentStatusEnum, vehicleDocumentTypeEnum } from './enums';
 
@@ -58,5 +66,12 @@ export const vehicleDocuments = pgTable(
             .$onUpdate(() => new Date())
             .notNull(),
     },
-    (table) => [index('vehicle_documents_vehicle_id_idx').on(table.vehicleId)],
+    (table) => [
+        index('vehicle_documents_vehicle_id_idx').on(table.vehicleId),
+        uniqueIndex('vehicle_documents_vehicle_id_document_type_live_idx')
+            .on(table.vehicleId, table.documentType)
+            .where(
+                sql`${table.status} IN ('pending', 'under_review', 'verified')`,
+            ),
+    ],
 );

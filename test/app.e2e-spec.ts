@@ -423,7 +423,6 @@ describe('Phase 0 real Postgres security gates', () => {
                 dailyRate: '100.00',
                 latitude: 20,
                 longitude: 70,
-                instantBook: true,
                 commercialUse: false,
                 vehicleType: 'bike',
                 transmission: 'manual',
@@ -515,7 +514,6 @@ describe('Phase 0 real Postgres security gates', () => {
                 dailyRate: '100.00',
                 latitude: 20,
                 longitude: 70,
-                instantBook: true,
                 commercialUse: false,
                 vehicleType: 'bike',
                 transmission: 'manual',
@@ -654,7 +652,7 @@ describe('Phase 0 real Postgres security gates', () => {
                 method: 'POST',
                 url: '/api/v1/owners/vehicles',
                 headers: bearer(owner.accessToken),
-                payload,
+                payload: payload as never,
             });
             expect(response.statusCode).toBeLessThan(500);
         }
@@ -701,7 +699,6 @@ describe('Phase 0 real Postgres security gates', () => {
                 dailyRate: '100.00',
                 latitude: 20,
                 longitude: 70,
-                instantBook: true,
                 commercialUse: false,
                 vehicleType: 'bike',
                 transmission: 'manual',
@@ -779,7 +776,7 @@ describe('Phase 0 real Postgres security gates', () => {
         ).rows[0];
         const vehicle = (
             await pool.query<{ id: string }>(
-                `INSERT INTO vehicles (owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, color, daily_rate, latitude, longitude, instant_book, commercial_use, vehicle_type, transmission, fuel_type, area, city_id) VALUES ($1, 'HAP', 'Matrix', 'GJ MATRIX 1', 2025, 2, 'Black', 100, 20, 70, true, false, 'bike', 'manual', 'petrol', 'Matrix', $2) RETURNING id`,
+                `INSERT INTO vehicles (owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, color, daily_rate, latitude, longitude, commercial_use, vehicle_type, transmission, fuel_type, area, city_id) VALUES ($1, 'HAP', 'Matrix', 'GJ MATRIX 1', 2025, 2, 'Black', 100, 20, 70, false, 'bike', 'manual', 'petrol', 'Matrix', $2) RETURNING id`,
                 [owner.user.id, city.id],
             )
         ).rows[0];
@@ -879,7 +876,7 @@ describe('Phase 0 real Postgres security gates', () => {
             );
             expect(
                 (await service.findByUserId(user.id))[0].documentNumber,
-            ).toBe('SECRET-LICENCE-123');
+            ).toBe('SECRET-LICENCE-***');
             if (i % 2)
                 await pool.query(
                     "UPDATE user_documents SET expires_at=now()-interval '1 day' WHERE id=$1",
@@ -896,6 +893,28 @@ describe('Phase 0 real Postgres security gates', () => {
         );
         expect(Number(rows[0].count)).toBeLessThanOrEqual(1);
         expect(await service.findByUserId(user.id)).toHaveLength(12);
+    });
+
+    it('Phase0 discovery rate limit returns 429 after the IP budget', async () => {
+        for (let attempt = 0; attempt < 60; attempt++) {
+            expect(
+                (
+                    await app.inject({
+                        method: 'GET',
+                        url: '/api/v1/vehicles',
+                    })
+                ).statusCode,
+            ).toBe(200);
+        }
+        const limited = await app.inject({
+            method: 'GET',
+            url: '/api/v1/vehicles',
+        });
+        expect(limited.statusCode).toBe(429);
+        expect(limited.json()).toMatchObject({
+            success: false,
+            message: 'Too many requests. Please try again later.',
+        });
     });
 
     it('Phase1 database enforces vehicle normalization, year limits and non-overlapping inventory', async () => {

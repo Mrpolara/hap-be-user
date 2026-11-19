@@ -18,6 +18,11 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
             app,
             new DocumentBuilder().setVersion('1.0').addBearerAuth().build(),
         );
+        /*
+         * Fastify Swagger UI calls useStaticAssets(), which loads @fastify/static
+         * and exits the process if that package is missing. Keep the direct dependency.
+         * Swagger stays off in production; this branch does not run there.
+         */
         SwaggerModule.setup('docs', app, document, { useGlobalPrefix: true });
     }
 }

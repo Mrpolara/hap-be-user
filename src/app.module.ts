@@ -1,5 +1,7 @@
-// src/app.module.ts
-
+/*
+ * Application graph. The global exception filter and validation pipe are
+ * registered here so every feature module inherits the same HTTP envelope.
+ */
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';

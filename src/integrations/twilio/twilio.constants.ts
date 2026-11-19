@@ -11,9 +11,6 @@ export const TWILIO_CLIENT = Symbol('TWILIO_CLIENT');
 export const TWILIO_VERIFY_CHANNEL = {
     /** SMS-based verification. */
     SMS: 'sms',
-
-    /** WhatsApp-based verification. */
-    WHATSAPP: 'whatsapp',
 } as const;
 
 /**

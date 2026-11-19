@@ -1,10 +1,12 @@
 // src/database/schema/customer-addresses.ts
 
+import { sql } from 'drizzle-orm';
 import {
     boolean,
     index,
     pgTable,
     timestamp,
+    uniqueIndex,
     uuid,
     varchar,
 } from 'drizzle-orm/pg-core';
@@ -63,5 +65,10 @@ export const userAddresses = pgTable(
             .$onUpdate(() => new Date())
             .notNull(),
     },
-    (table) => [index('user_addresses_user_id_idx').on(table.userId)],
+    (table) => [
+        index('user_addresses_user_id_idx').on(table.userId),
+        uniqueIndex('user_addresses_user_id_is_default_idx')
+            .on(table.userId)
+            .where(sql`${table.isDefault}`),
+    ],
 );

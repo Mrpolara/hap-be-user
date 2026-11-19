@@ -36,5 +36,7 @@ export const vehicleAvailabilityBlocks = pgTable(
             'vehicle_availability_blocks_time_check',
             sql`${table.endsAt} > ${table.startsAt}`,
         ),
+        // Exclusion constraint vehicle_availability_blocks_no_overlap is
+        // appended in the baseline SQL. drizzle-orm 0.45 cannot emit it.
     ],
 );

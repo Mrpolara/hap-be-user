@@ -1,3 +1,4 @@
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -20,6 +21,10 @@ import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
 import { BookingsService } from './bookings.service';
 
+/*
+ * Customer booking create, list, and get under /api/v1/bookings.
+ * Default-deny JWT. The service scopes every row to the authenticated user.
+ */
 @ApiTags('Bookings')
 @ApiBearerAuth()
 @Controller({ path: 'bookings', version: '1' })
@@ -34,25 +39,23 @@ export class BookingsController {
         @Headers('idempotency-key') idempotencyKey: string | undefined,
         @Body() body: CreateBookingRequestDto,
     ) {
-        return {
-            success: true,
-            message: 'Booking created successfully',
-            data: await this.bookingsService.create(
+        return apiSuccess(
+            'Booking created successfully',
+            await this.bookingsService.create(
                 actor.userId,
                 idempotencyKey,
                 body,
             ),
-        };
+        );
     }
 
     @Get()
     @ApiOkResponse()
     async list(@CurrentUser() actor: AuthenticatedUser) {
-        return {
-            success: true,
-            message: 'Bookings retrieved successfully',
-            data: await this.bookingsService.list(actor.userId),
-        };
+        return apiSuccess(
+            'Bookings retrieved successfully',
+            await this.bookingsService.list(actor.userId),
+        );
     }
 
     @Get(':id')
@@ -61,10 +64,9 @@ export class BookingsController {
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
     ) {
-        return {
-            success: true,
-            message: 'Booking retrieved successfully',
-            data: await this.bookingsService.findOne(actor.userId, id),
-        };
+        return apiSuccess(
+            'Booking retrieved successfully',
+            await this.bookingsService.findOne(actor.userId, id),
+        );
     }
 }

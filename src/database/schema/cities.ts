@@ -3,6 +3,7 @@ import {
     pgTable,
     uuid,
     varchar,
+    char,
     numeric,
     boolean,
     uniqueIndex,
@@ -15,6 +16,9 @@ export const cities = pgTable(
         name: varchar('name', { length: 100 }).notNull(),
         state: varchar('state', { length: 100 }).notNull(),
         country: varchar('country', { length: 100 }).default('India').notNull(),
+        countryCode: char('country_code', { length: 2 })
+            .notNull()
+            .default('IN'),
         slug: varchar('slug', { length: 150 }).notNull(),
         latitude: numeric('latitude', { precision: 9, scale: 6 }).notNull(),
         longitude: numeric('longitude', { precision: 9, scale: 6 }).notNull(),
@@ -33,6 +37,10 @@ export const cities = pgTable(
         check(
             'cities_longitude_check',
             sql`${table.longitude} BETWEEN -180 AND 180`,
+        ),
+        check(
+            'cities_country_code_check',
+            sql`${table.countryCode} ~ '^[A-Z]{2}$'`,
         ),
     ],
 );

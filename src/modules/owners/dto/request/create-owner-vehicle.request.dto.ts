@@ -33,17 +33,12 @@ export class CreateOwnerVehicleRequestDto {
     @ApiProperty({ minimum: 1 }) @IsPositive() seatingCapacity: number;
     @ApiProperty({ maxLength: 50 }) @IsString() @MaxLength(50) color: string;
     @ApiProperty({ example: '1200.00' }) @IsNumberString() dailyRate: string;
-    @ApiPropertyOptional({ example: '100.00' })
-    @IsOptional()
-    @IsNumberString()
-    hourlyRate?: string;
     @ApiPropertyOptional({ example: '0.00' })
     @IsOptional()
     @IsNumberString()
     securityDeposit?: string;
     @ApiProperty() @IsLatitude() latitude: number;
     @ApiProperty() @IsLongitude() longitude: number;
-    @ApiProperty() @IsBoolean() instantBook: boolean;
     @ApiProperty({ description: 'Whether this vehicle is used commercially.' })
     @IsBoolean()
     commercialUse: boolean;

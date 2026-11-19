@@ -5,6 +5,71 @@ Run commands from `app/hap-be`. The Node version range is declared in
 three independent random secrets of at least 32 characters, then install with
 `npm ci` and build with `npm run build`.
 
+## Engineering standards
+
+These rules apply to every file touched in the rebuild. `src/health` is the
+worked example of the comment shape. Product routes under `/api/v1` use the
+envelope below. Health probes stay on the Terminus JSON contract because they
+are outside that prefix and are called without a JWT.
+
+### Comments
+
+Intentional documentation uses only this block:
+
+```ts
+/*
+ * Why this exists / what invariant it protects.
+ * Side effects, auth expectations, money/state rules when relevant.
+ */
+```
+
+Do not use `//` for design notes. Do not add JSDoc `@param` walls unless a
+Swagger DTO already needs decorators. Put a block on each module, controller
+(route group and auth), service public method, repository method that encodes
+a SQL invariant, product-rule schema table or enum, job, script, webhook,
+money or status transition, and every `FUTURE(HAP-commission)` site. Also
+comment race conditions, locks, idempotency, PII handling, transaction
+boundaries, and raw SQL. Do not restate the next line, leave commented-out
+code, or keep a comment that no longer matches the code.
+
+### Layering
+
+Controller, then service, then repository. Controllers validate input, call
+one service method, and return `apiSuccess`. Services own rules and open
+multi-write transactions through `DatabaseTransaction`. Repositories run SQL
+and do not throw Nest HTTP exceptions. Guards enforce authz and load roles
+from the database.
+
+### Envelope and exceptions
+
+Success: `{ success: true, message, data }` from `apiSuccess` in
+`src/common/http/api-envelope.ts`.
+
+Error: `{ success: false, message, code, data? }` from
+`AllExceptionsFilter` only. `code` is always set. Expected failures throw
+`NotFoundError`, `ConflictError`, or `ValidationError` (and the existing
+integrity exceptions). Do not `throw new Error` for an expected domain case.
+DTO validation stays HTTP 422. Service `ValidationError` is HTTP 400.
+
+### Review checklist
+
+- The diff does not put business rules or queries in a controller.
+- A multi-write path uses one service transaction, and the repository takes
+  that handle.
+- Expected failures are domain errors, and the error body includes `code`.
+- New intent comments use the `/* */` block above.
+- Money snapshots and payout math include `FUTURE(HAP-commission)` and do not
+  invent a commission rate.
+- No new `any`, no secrets in logs, no dead module or dependency.
+
+### FUTURE(HAP-commission)
+
+`platform_settings.commission_bps` and `bookings.commission_bps_snapshot` are
+reserved and unused. Owner payout v1 does not deduct a platform share. When
+product sets a rate, deduct it at payout calculation, treat Razorpay fees as
+absorbed in that commission, and snapshot the basis points at payment capture.
+Do not invent a rate.
+
 ## Authentication configuration
 
 `JWT_ACCESS_TTL_SECONDS` and `JWT_REFRESH_TTL_SECONDS` are the token lifetime
@@ -21,8 +86,13 @@ No universal development OTP is supported. Do not add OTP hints to mobile.
 Postgres stores shared rate counters under HMAC keys using
 `AUTH_RATE_LIMIT_SECRET`; all replicas must use the same secret. Limits are
 60 requests/IP/minute across auth routes, send-OTP 10/IP/hour and
-3/phone/15 minutes, and verify-OTP 5/phone/15 minutes. Rejected requests return
-429 with `Retry-After`. Redis is not used for these counters.
+3/phone/15 minutes, verify-OTP 5/phone/15 minutes, and discovery
+60 requests/IP/minute. Rejected requests return 429 with `Retry-After`.
+Redis is not used. OTP delivery is SMS only.
+
+`PROMETHEUS_ENABLED` accepts only literal `true` or `false` and defaults to
+`false`. The process binds the Prometheus exporter on `PROMETHEUS_PORT`
+(default 9464) only when the setting is `true`.
 
 Set `CORS_ORIGINS` to comma-separated exact browser origins. Empty denies browser
 origins. Set `TRUST_PROXY` to the actual trusted proxy IPs/CIDRs when deployed
@@ -46,18 +116,53 @@ The current migration history is a fresh baseline for an empty database, under
 the owner's temporary reset authorization. Do not apply it over the old schema
 or treat that permission as permanent once real data exists.
 
-After building, run `npm run migrate` once in the release step before starting
-application replicas with `npm run start:prod`. The migration process holds a
-Postgres advisory lock on the same connection used by Drizzle, serializing
-concurrent release processes. Migration errors return a nonzero exit code.
+After building, run migrations once in the release step before starting
+application replicas. The migration process holds
+`pg_advisory_lock(hashtextextended('hap-be:migrations', 0))` on the same
+connection used by Drizzle. Migration errors return a nonzero exit code.
 The script uses `MIGRATION_DATABASE_URL`, falling back to `DATABASE_URL` when
 omitted. Keep the migration connection in the release environment only.
 
+```sh
+npm run build
+npm run migrate
+npm run start:prod
+```
+
+The production image does not migrate on boot. Build the release target and
+run it as a one-shot job:
+
+```sh
+docker build --target release -t hap-be-release .
+docker run --rm --env-file .env hap-be-release
+docker build --target production -t hap-be .
+```
+
+The default Docker target is `production` and its command is
+`node dist/src/main.js`.
+
 Use a migration role with DDL privileges and a separate least-privilege runtime
 role. Production grants and deployment configuration have not been verified.
-Docker configuration is deferred: the existing Docker startup still runs
-migrations and must be coordinated with the release step before deployment.
-No production data migration has been performed by the Phase 0 tests.
+No production database has been reset. `earthdistance` is not a trusted
+extension. `CREATE EXTENSION IF NOT EXISTS earthdistance` succeeds for
+`hap_migrator` only after a superuser has created it in that database.
+Dropping `public` drops the extension. Do not drop it unless a superuser
+can create it again:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+CREATE EXTENSION IF NOT EXISTS cube;
+CREATE EXTENSION IF NOT EXISTS earthdistance;
+```
+
+`hap_phase0_test` on `127.0.0.1` was rebuilt from `drizzle/0000_baseline.sql`
+while keeping `earthdistance`. `hap_development` was emptied and cannot be
+migrated until a superuser runs the statement above on that database, then:
+
+```sh
+npm run build
+npm run migrate
+```
 
 ## Local development database
 
@@ -67,10 +172,10 @@ database `hap_development`. The ignored `.env` contains separate `hap_app` and
 application. The fixture database below remains separate from development data.
 
 User document numbers are encrypted with AES-256-GCM and user-bound associated
-data. `DOCUMENT_ENCRYPTION_KEY` must contain 64 hex characters and must be kept
-stable and backed up securely; replacing it without re-encrypting existing rows
-will make document numbers unreadable. PAN storage is ciphertext-only and no
-PAN-writing flow is implemented.
+data. API responses mask every digit of `documentNumber`. The ciphertext stays
+in Postgres. `DOCUMENT_ENCRYPTION_KEY` must contain 64 hex characters and must
+be kept stable and backed up securely; replacing it without re-encrypting
+existing rows will make document numbers unreadable.
 
 User uploads use the private Firebase Storage bucket named by
 `FIREBASE_STORAGE_BUCKET`. The API issues five-minute, create-only signed PUT
@@ -117,11 +222,14 @@ The default fixture connection uses user `vaidik`, socket `/tmp`, port `55432`;
 set `TEST_DATABASE_URL` for another local installation. External Twilio and
 Firebase clients are mocked; SQL, guards, services and HTTP handling are real.
 
+Later phases are accepted only when this gate is green. It is also the
+`hap-be acceptance` GitHub workflow.
+
 ```sh
 npm run build
 npm run lint
 npm test -- --runInBand
-npm run test:e2e -- --runInBand
+npm run test:acceptance
 ```
 
 The test scripts enable Jest's VM modules for the installed ESM dependencies.

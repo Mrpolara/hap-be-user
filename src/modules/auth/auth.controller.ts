@@ -1,5 +1,6 @@
 // src/modules/auth/auth.controller.ts
 
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -42,14 +43,10 @@ import type {
     OtpVerificationResult,
 } from './auth.types';
 
-/**
- * Handles authentication and session management endpoints.
- *
- * Supported authentication flows:
- * - Phone OTP authentication through SMS or WhatsApp.
- * - Access-token refresh.
- * - Current-session logout.
- * - Logout from all active sessions.
+/*
+ * OTP login, refresh, and logout under /api/v1/auth.
+ * Send, verify, and refresh are @Public. Logout requires the global JWT.
+ * Auth routes also carry the auth rate-limit metadata.
  */
 @ApiTags('Auth')
 @SetMetadata('authRateLimited', true)
@@ -60,12 +57,6 @@ import type {
 export class AuthController {
     constructor(private readonly authService: AuthService) {}
 
-    /**
-     * Sends an OTP to the user's phone number.
-     *
-     * @param body OTP delivery details including phone number and channel.
-     * @returns Successful response with no data.
-     */
     @Post('send-otp')
     @SetMetadata('authSendOtp', true)
     @Public()
@@ -73,7 +64,7 @@ export class AuthController {
     @ApiOperation({
         summary: 'Send OTP',
         description:
-            'Sends a verification OTP to the provided phone number through SMS or WhatsApp.',
+            'Sends a verification OTP to the provided phone number through SMS.',
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.OTP_SENT,
@@ -89,19 +80,9 @@ export class AuthController {
             body.channel,
         );
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.OTP_SENT,
-            data: null,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.OTP_SENT, null);
     }
 
-    /**
-     * Verifies a phone OTP and creates an authenticated session.
-     *
-     * @param body Phone number and OTP verification details.
-     * @returns Authenticated user information and token pair.
-     */
     @Post('verify-otp')
     @Public()
     @HttpCode(HttpStatus.OK)
@@ -129,19 +110,9 @@ export class AuthController {
             body.code,
         );
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.OTP_VERIFIED,
-            data: result,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.OTP_VERIFIED, result);
     }
 
-    /**
-     * Rotates the current refresh token and returns a new token pair.
-     *
-     * @param body Refresh token used to create a new token pair.
-     * @returns Authenticated user information and rotated token pair.
-     */
     @Post('refresh')
     @Public()
     @HttpCode(HttpStatus.OK)
@@ -163,19 +134,12 @@ export class AuthController {
     ): Promise<AuthApiResponse<AuthenticateResult>> {
         const result = await this.authService.refresh(body.refreshToken);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
-            data: result,
-        };
+        return apiSuccess(
+            AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
+            result,
+        );
     }
 
-    /**
-     * Logs out the currently authenticated session.
-     *
-     * @param currentUser Authenticated user extracted from the JWT session.
-     * @returns Successful response with no data.
-     */
     @Post('logout')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
@@ -196,19 +160,9 @@ export class AuthController {
     ): Promise<AuthApiResponse<null>> {
         await this.authService.logout(currentUser.sessionId);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY,
-            data: null,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY, null);
     }
 
-    /**
-     * Logs out the user from all active sessions.
-     *
-     * @param currentUser Authenticated user extracted from the JWT session.
-     * @returns Successful response with no data.
-     */
     @Post('logout-all')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
@@ -230,10 +184,9 @@ export class AuthController {
     ): Promise<AuthApiResponse<null>> {
         await this.authService.logoutAll(currentUser.userId);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
-            data: null,
-        };
+        return apiSuccess(
+            AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
+            null,
+        );
     }
 }
