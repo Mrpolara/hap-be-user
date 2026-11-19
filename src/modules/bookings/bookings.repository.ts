@@ -1,11 +1,23 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
+import {
+    and,
+    desc,
+    eq,
+    gt,
+    inArray,
+    isNotNull,
+    isNull,
+    lte,
+    or,
+    sql,
+} from 'drizzle-orm';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
+import { INVENTORY_HOLDING_STATUSES } from '@/database/inventory-hold';
 import {
     bookingIdempotency,
     bookings,
@@ -13,32 +25,127 @@ import {
     platformSettings,
     taxRules,
     userDocuments,
+    users,
+    vehicleAvailabilityBlocks,
     vehicles,
 } from '@/database/schema';
+import type { Booking, NewBooking, Vehicle } from '@/database/types';
+
+import type { BookingVehicleSummary } from './booking.mapper';
+
+/*
+ * Persistence for booking requests.
+ * Inventory overlap uses the same half-open tstzrange as discovery and the
+ * same holding statuses as bookings_no_overlap. The caller locks the vehicle
+ * row before inventoryOverlap so a booking and a block cannot cross.
+ */
+export type LockedVehicle = {
+    vehicle: Vehicle;
+    countryCode: string;
+    cityActive: boolean;
+    ownerStatus: 'active' | 'suspended';
+    ownerDeletedAt: Date | null;
+};
+
+export type BookingWithVehicle = {
+    booking: Booking;
+    vehicle: BookingVehicleSummary;
+};
+
+const vehicleSummary = {
+    id: vehicles.id,
+    brand: vehicles.brand,
+    model: vehicles.model,
+    vehicleType: vehicles.vehicleType,
+    color: vehicles.color,
+};
 
 @Injectable()
 export class BookingsRepository {
     constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
-    list(customerId: string) {
+    /*
+     * Customer list, newest first. The join is limited to the vehicle summary.
+     */
+    listForCustomer(customerId: string): Promise<BookingWithVehicle[]> {
         return this.db
-            .select()
+            .select({ booking: bookings, vehicle: vehicleSummary })
             .from(bookings)
+            .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
             .where(eq(bookings.customerId, customerId))
             .orderBy(desc(bookings.createdAt));
     }
 
-    async findForCustomer(customerId: string, id: string) {
-        const [booking] = await this.db
-            .select()
+    /*
+     * Owner list. Rows are limited to vehicles this owner owns.
+     * owner_id is a filter, not a selected column.
+     */
+    listForOwner(ownerId: string): Promise<BookingWithVehicle[]> {
+        return this.db
+            .select({ booking: bookings, vehicle: vehicleSummary })
             .from(bookings)
+            .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
+            .where(eq(vehicles.ownerId, ownerId))
+            .orderBy(desc(bookings.createdAt));
+    }
+
+    /*
+     * One booking owned by the customer, with the vehicle summary.
+     */
+    async findForCustomer(
+        customerId: string,
+        id: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<BookingWithVehicle | undefined> {
+        const [row] = await db
+            .select({ booking: bookings, vehicle: vehicleSummary })
+            .from(bookings)
+            .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
             .where(
                 and(eq(bookings.id, id), eq(bookings.customerId, customerId)),
             );
+        return row;
+    }
+
+    /*
+     * Locks the booking row so approve, reject, and cancel cannot interleave.
+     */
+    async lockById(
+        id: string,
+        db: DrizzleDbOrTx,
+    ): Promise<Booking | undefined> {
+        const [booking] = await db
+            .select()
+            .from(bookings)
+            .where(eq(bookings.id, id))
+            .for('update');
         return booking;
     }
 
-    async findIdempotency(customerId: string, key: string, db: DrizzleDbOrTx) {
+    /*
+     * Vehicle summary plus owner id for an authorization check.
+     * The owner id is not part of the HTTP vehicle summary.
+     */
+    async vehicleOwner(vehicleId: string, db: DrizzleDbOrTx) {
+        const [row] = await db
+            .select({
+                id: vehicles.id,
+                ownerId: vehicles.ownerId,
+                brand: vehicles.brand,
+                model: vehicles.model,
+                vehicleType: vehicles.vehicleType,
+                color: vehicles.color,
+            })
+            .from(vehicles)
+            .where(eq(vehicles.id, vehicleId));
+        return row;
+    }
+
+    async findIdempotency(
+        customerId: string,
+        key: string,
+        db: DrizzleDbOrTx = this.db,
+    ) {
         const [existing] = await db
             .select()
             .from(bookingIdempotency)
@@ -62,14 +169,29 @@ export class BookingsRepository {
             .values({ customerId, key, requestHash });
     }
 
-    async lockVehicle(vehicleId: string, db: DrizzleDbOrTx) {
-        const [vehicle] = await db
-            .select({ vehicle: vehicles, city: cities })
+    /*
+     * Locks the vehicle row only. City and owner columns are read for the
+     * bookable check and are not locked, so a profile update is not blocked
+     * for the whole booking transaction.
+     */
+    async lockVehicle(
+        vehicleId: string,
+        db: DrizzleDbOrTx,
+    ): Promise<LockedVehicle | undefined> {
+        const [row] = await db
+            .select({
+                vehicle: vehicles,
+                countryCode: cities.countryCode,
+                cityActive: cities.isActive,
+                ownerStatus: users.status,
+                ownerDeletedAt: users.deletedAt,
+            })
             .from(vehicles)
             .innerJoin(cities, eq(cities.id, vehicles.cityId))
+            .innerJoin(users, eq(users.id, vehicles.ownerId))
             .where(eq(vehicles.id, vehicleId))
-            .for('update');
-        return vehicle;
+            .for('update', { of: vehicles });
+        return row;
     }
 
     async findVerifiedLicense(customerId: string, db: DrizzleDbOrTx) {
@@ -111,10 +233,49 @@ export class BookingsRepository {
         return settings;
     }
 
-    async insertBooking(
-        values: typeof bookings.$inferInsert,
+    /*
+     * Half-open overlap with a holding booking or an availability block.
+     * The caller must already hold the vehicle row lock in this transaction.
+     * `[)` matches bookings_no_overlap and vehicle_availability_blocks_no_overlap.
+     * A window that starts when another ends is free.
+     */
+    async inventoryOverlap(
+        vehicleId: string,
+        start: Date,
+        end: Date,
         db: DrizzleDbOrTx,
-    ) {
+    ): Promise<boolean> {
+        const bookingWindow = sql`tstzrange(${bookings.startTime}, ${bookings.endTime}, '[)') && tstzrange(${start}::timestamptz, ${end}::timestamptz, '[)')`;
+        const [bookingHit] = await db
+            .select({ id: bookings.id })
+            .from(bookings)
+            .where(
+                and(
+                    eq(bookings.vehicleId, vehicleId),
+                    inArray(bookings.status, [...INVENTORY_HOLDING_STATUSES]),
+                    bookingWindow,
+                ),
+            )
+            .limit(1);
+        if (bookingHit) return true;
+        const blockWindow = sql`tstzrange(${vehicleAvailabilityBlocks.startsAt}, ${vehicleAvailabilityBlocks.endsAt}, '[)') && tstzrange(${start}::timestamptz, ${end}::timestamptz, '[)')`;
+        const [blockHit] = await db
+            .select({ id: vehicleAvailabilityBlocks.id })
+            .from(vehicleAvailabilityBlocks)
+            .where(
+                and(
+                    eq(vehicleAvailabilityBlocks.vehicleId, vehicleId),
+                    blockWindow,
+                ),
+            )
+            .limit(1);
+        return Boolean(blockHit);
+    }
+
+    async insertBooking(
+        values: NewBooking,
+        db: DrizzleDbOrTx,
+    ): Promise<Booking> {
         const [booking] = await db.insert(bookings).values(values).returning();
         return booking;
     }
@@ -134,5 +295,51 @@ export class BookingsRepository {
                     eq(bookingIdempotency.key, key),
                 ),
             );
+    }
+
+    /*
+     * Status change allowed only from the listed statuses.
+     * The row lock is the race control. This predicate is the backstop.
+     */
+    async replaceStatus(
+        id: string,
+        from: Array<Booking['status']>,
+        patch: Partial<NewBooking>,
+        db: DrizzleDbOrTx,
+    ): Promise<Booking | undefined> {
+        const [booking] = await db
+            .update(bookings)
+            .set({ ...patch, updatedAt: new Date() })
+            .where(and(eq(bookings.id, id), inArray(bookings.status, from)))
+            .returning();
+        return booking;
+    }
+
+    /*
+     * Frees inventory for unpaid approvals and stale owner requests.
+     * pending_payment expires from the deadline copied at approval.
+     * pending_owner_approval expires when its age passes the live
+     * owner_approval_deadline_minutes setting. hold_expires_at is not read.
+     * One UPDATE is the transaction. Other statuses are untouched.
+     */
+    async expireDue(now: Date, db: DrizzleDbOrTx = this.db): Promise<string[]> {
+        const rows = await db
+            .update(bookings)
+            .set({ status: 'expired', updatedAt: now })
+            .where(
+                or(
+                    and(
+                        eq(bookings.status, 'pending_payment'),
+                        isNotNull(bookings.paymentDeadlineAt),
+                        lte(bookings.paymentDeadlineAt, now),
+                    ),
+                    and(
+                        eq(bookings.status, 'pending_owner_approval'),
+                        sql`${bookings.createdAt} + (SELECT owner_approval_deadline_minutes FROM platform_settings WHERE id = 1) * interval '1 minute' <= ${now}`,
+                    ),
+                ),
+            )
+            .returning({ id: bookings.id });
+        return rows.map((row) => row.id);
     }
 }

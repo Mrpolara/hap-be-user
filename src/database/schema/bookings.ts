@@ -78,6 +78,11 @@ export const bookings = pgTable(
             scale: 2,
         }).notNull(),
 
+        /*
+         * Unused by availability and by the expiry job. A row holds inventory
+         * only while its status is in the exclusion constraint. Do not consult
+         * this timestamp to free a vehicle.
+         */
         holdExpiresAt: timestamp('hold_expires_at', { withTimezone: true }),
         rentalAmount: numeric('rental_amount', {
             precision: 12,

@@ -12,6 +12,12 @@ import { vehicleDocumentTypeEnum } from './enums';
 /*
  * Singleton platform configuration.
  * cancellation_fee_bps defaults to 0. dispute_window_days defaults to 7.
+ * payment_deadline_minutes is copied onto the booking when the owner approves.
+ * owner_approval_deadline_minutes is the owner-response SLA. Default 1440
+ * (24 hours). The expiry job reads the live value and compares it with
+ * bookings.created_at. It does not read hold_expires_at. Changing this SLA
+ * changes which still-open requests the next job run expires. It does not
+ * move payment_deadline_at values already copied onto approved bookings.
  * FUTURE(HAP-commission): `commission_bps` is reserved and unused. Do not deduct
  * it from owner payouts in v1. Snapshot a rate onto the booking only when
  * product sets one, at payment capture time.
@@ -34,6 +40,13 @@ export const platformSettings = pgTable(
         paymentDeadlineMinutes: integer('payment_deadline_minutes')
             .notNull()
             .default(30),
+        /*
+         * Owner-response SLA in minutes. The expiry job applies this to
+         * pending_owner_approval.created_at. Default is 24 hours.
+         */
+        ownerApprovalDeadlineMinutes: integer('owner_approval_deadline_minutes')
+            .notNull()
+            .default(1440),
         disputeWindowDays: integer('dispute_window_days').notNull().default(7),
         kycRetentionYears: integer('kyc_retention_years').notNull().default(1),
         accountErasurePolicyConfirmed: boolean(
@@ -74,6 +87,10 @@ export const platformSettings = pgTable(
         check(
             'platform_settings_payment_deadline_check',
             sql`${table.paymentDeadlineMinutes} > 0`,
+        ),
+        check(
+            'platform_settings_owner_approval_deadline_check',
+            sql`${table.ownerApprovalDeadlineMinutes} > 0`,
         ),
         check(
             'platform_settings_dispute_window_check',

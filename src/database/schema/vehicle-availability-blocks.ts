@@ -1,3 +1,8 @@
+/*
+ * Owner blocks on a vehicle. The exclusion constraint stops two blocks from
+ * overlapping. A booking and a block are in different tables, so that cross
+ * check is the vehicle row lock plus the half-open overlap query.
+ */
 import { sql } from 'drizzle-orm';
 import {
     pgTable,

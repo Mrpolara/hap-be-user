@@ -8,7 +8,10 @@ import {
     PersistenceInvariantException,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
-import { postgresUniqueViolation } from '@/common/persistence/postgres-error';
+import {
+    postgresExclusionViolation,
+    postgresUniqueViolation,
+} from '@/common/persistence/postgres-error';
 import {
     encryptDocumentNumber,
     maskStoredDocumentNumber,
@@ -24,6 +27,7 @@ import type {
 } from '@/database/types';
 import type { VehicleUploadPurpose } from '@/integrations/firebase/firebase-storage.service';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
+import { BookingsRepository } from '@/modules/bookings/bookings.repository';
 
 import type { CreateOwnerVehicleRequestDto } from './dto/request/create-owner-vehicle.request.dto';
 import type { UpdateOwnerVehicleRequestDto } from './dto/request/update-owner-vehicle.request.dto';
@@ -62,6 +66,7 @@ export class OwnersVehiclesService {
         private readonly storage: FirebaseStorageService,
         private readonly database: DatabaseTransaction,
         private readonly config: ConfigService,
+        private readonly bookings: BookingsRepository,
     ) {}
 
     /*
@@ -409,7 +414,9 @@ export class OwnersVehiclesService {
 
     /*
      * Blocks pickup dates for a vehicle the caller owns.
-     * The end must be after the start. The exclusion constraint rejects overlap.
+     * The vehicle row is locked first, then holding bookings and blocks are
+     * checked with the same half-open window booking create uses. The gist
+     * exclusion on blocks is the backstop for two blocks.
      */
     async createBlock(
         ownerId: string,
@@ -418,18 +425,45 @@ export class OwnersVehiclesService {
         endsAt: string,
         reason?: string,
     ) {
-        await this.findOwned(ownerId, vehicleId);
         const start = new Date(startsAt);
         const end = new Date(endsAt);
-        if (end <= start)
+        if (
+            Number.isNaN(start.getTime()) ||
+            Number.isNaN(end.getTime()) ||
+            end <= start
+        )
             throw new ValidationError('Block end must be after start');
-        return this.repository.createBlock(
-            vehicleId,
-            ownerId,
-            start,
-            end,
-            reason,
-        );
+        try {
+            return await this.database.transaction(async (tx) => {
+                await this.locked(ownerId, vehicleId, tx);
+                if (
+                    await this.bookings.inventoryOverlap(
+                        vehicleId,
+                        start,
+                        end,
+                        tx,
+                    )
+                )
+                    throw new ConflictError(
+                        'Vehicle is unavailable for these dates',
+                    );
+                return this.repository.createBlock(
+                    vehicleId,
+                    ownerId,
+                    start,
+                    end,
+                    reason,
+                    tx,
+                );
+            });
+        } catch (error) {
+            if (error instanceof DomainException) throw error;
+            if (postgresExclusionViolation(error))
+                throw new ConflictError(
+                    'Vehicle is unavailable for these dates',
+                );
+            throw error;
+        }
     }
 
     /*
@@ -448,14 +482,6 @@ export class OwnersVehiclesService {
         await this.findOwned(ownerId, vehicleId);
         const block = await this.repository.deleteBlock(vehicleId, blockId);
         if (!block) throw new NotFoundError('Availability block not found');
-    }
-
-    /*
-     * Owner booking list. Booking decisions are a later phase.
-     * The query is already limited to vehicles this owner owns.
-     */
-    async listBookings(ownerId: string) {
-        return this.repository.listBookings(ownerId);
     }
 
     /*

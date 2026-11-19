@@ -66,6 +66,7 @@ async function main() {
             'platform_settings_cancellation_fee_bps_check',
             'platform_settings_singleton_check',
             'platform_settings_kyc_retention_years_check',
+            'platform_settings_owner_approval_deadline_check',
             'platform_settings_private_doc_types_check',
             'platform_settings_commercial_doc_types_check',
             'vehicles_seating_capacity_check',

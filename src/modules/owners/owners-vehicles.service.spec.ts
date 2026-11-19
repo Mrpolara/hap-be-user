@@ -55,11 +55,13 @@ describe('OwnersVehiclesService', () => {
         insertImage: jest.fn(),
         insertDocument: jest.fn(),
         requiredDocumentTypes: jest.fn(),
+        createBlock: jest.fn(),
     };
     const storage = {
         validateVehicleObject: jest.fn(),
         issueVehicleUpload: jest.fn(),
     };
+    const bookings = { inventoryOverlap: jest.fn() };
     let service: OwnersVehiclesService;
 
     beforeEach(() => {
@@ -73,6 +75,7 @@ describe('OwnersVehiclesService', () => {
             privateTypes: ['rc', 'insurance', 'puc'],
             commercialTypes: ['rc', 'insurance', 'puc', 'commercial_permit'],
         });
+        bookings.inventoryOverlap.mockResolvedValue(false);
         repository.updateOwned.mockImplementation(
             (_id: string, _ownerId: string, patch: Partial<Vehicle>) =>
                 Promise.resolve({
@@ -88,6 +91,7 @@ describe('OwnersVehiclesService', () => {
                     fn(tx),
             } as never,
             { getOrThrow: () => KEY } as never,
+            bookings as never,
         );
     });
 
@@ -407,5 +411,30 @@ describe('OwnersVehiclesService', () => {
                 cityId: 'city-1',
             }),
         ).rejects.toBeInstanceOf(PersistenceInvariantException);
+    });
+
+    it('locks the vehicle and rejects a block that overlaps held inventory', async () => {
+        repository.lockOwned.mockResolvedValue(sampleVehicle());
+        bookings.inventoryOverlap.mockResolvedValue(true);
+        await expect(
+            service.createBlock(
+                'owner-1',
+                'veh-1',
+                '2026-12-01T00:00:00.000Z',
+                '2026-12-03T00:00:00.000Z',
+            ),
+        ).rejects.toBeInstanceOf(ConflictError);
+        expect(repository.lockOwned).toHaveBeenCalledWith(
+            'veh-1',
+            'owner-1',
+            tx,
+        );
+        expect(bookings.inventoryOverlap).toHaveBeenCalledWith(
+            'veh-1',
+            new Date('2026-12-01T00:00:00.000Z'),
+            new Date('2026-12-03T00:00:00.000Z'),
+            tx,
+        );
+        expect(repository.createBlock).not.toHaveBeenCalled();
     });
 });

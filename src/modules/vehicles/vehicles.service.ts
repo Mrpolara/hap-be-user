@@ -8,6 +8,7 @@ import {
     ValidationError,
 } from '@/common/exceptions/domain.exception';
 import { PG_POOL } from '@/database/database.constants';
+import { INVENTORY_HOLDING_STATUS_SQL } from '@/database/inventory-hold';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import { DiscoveryQueryDto } from './dto/discovery-query.dto';
 import {
@@ -235,7 +236,7 @@ export class VehiclesService {
             const endAt = parameter(input.endAt);
             const window = `tstzrange(${startAt}::timestamptz, ${endAt}::timestamptz, '[)')`;
             where.push(
-                `NOT EXISTS (SELECT 1 FROM bookings b WHERE b.vehicle_id = v.id AND b.status IN ('pending_payment', 'pending_owner_approval', 'confirmed', 'active') AND tstzrange(b.start_time, b.end_time, '[)') && ${window})`,
+                `NOT EXISTS (SELECT 1 FROM bookings b WHERE b.vehicle_id = v.id AND b.status IN (${INVENTORY_HOLDING_STATUS_SQL}) AND tstzrange(b.start_time, b.end_time, '[)') && ${window})`,
                 `NOT EXISTS (SELECT 1 FROM vehicle_availability_blocks ab WHERE ab.vehicle_id = v.id AND tstzrange(ab.starts_at, ab.ends_at, '[)') && ${window})`,
             );
         }

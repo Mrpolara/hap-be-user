@@ -1,5 +1,7 @@
-// src/routes/customers.routes.ts
-
+/*
+ * Mounts the legacy customer booking list at /api/v1/customers/bookings.
+ * The handler returns the same view as /api/v1/bookings.
+ */
 import { RouterModule } from '@nestjs/core';
 
 import { CustomersModule } from '@/modules/customers/customers.module';

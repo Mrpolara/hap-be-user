@@ -7,7 +7,6 @@ import type {
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
 import {
-    bookings,
     masterFeatures,
     vehicleAvailabilityBlocks,
     vehicleDocuments,
@@ -338,13 +337,5 @@ export class OwnersVehiclesRepository {
             )
             .returning();
         return block;
-    }
-
-    listBookings(ownerId: string, db: DrizzleDbOrTx = this.db) {
-        return db
-            .select({ booking: bookings, vehicle: vehicles })
-            .from(bookings)
-            .innerJoin(vehicles, eq(bookings.vehicleId, vehicles.id))
-            .where(eq(vehicles.ownerId, ownerId));
     }
 }

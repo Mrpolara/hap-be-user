@@ -18,12 +18,16 @@ import {
 
 import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
-import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
+
 import { BookingsService } from './bookings.service';
+import { CancelBookingRequestDto } from './dto/cancel-booking.request.dto';
+import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
+import { BOOKING_RESPONSE_MESSAGES } from './response-messages.constants';
 
 /*
- * Customer booking create, list, and get under /api/v1/bookings.
+ * Customer booking create, list, get, and unpaid cancel under /api/v1/bookings.
  * Default-deny JWT. The service scopes every row to the authenticated user.
+ * Create leaves the booking unpaid in pending_owner_approval.
  */
 @ApiTags('Bookings')
 @ApiBearerAuth()
@@ -40,7 +44,7 @@ export class BookingsController {
         @Body() body: CreateBookingRequestDto,
     ) {
         return apiSuccess(
-            'Booking created successfully',
+            BOOKING_RESPONSE_MESSAGES.CREATED,
             await this.bookingsService.create(
                 actor.userId,
                 idempotencyKey,
@@ -53,7 +57,7 @@ export class BookingsController {
     @ApiOkResponse()
     async list(@CurrentUser() actor: AuthenticatedUser) {
         return apiSuccess(
-            'Bookings retrieved successfully',
+            BOOKING_RESPONSE_MESSAGES.LIST,
             await this.bookingsService.list(actor.userId),
         );
     }
@@ -65,8 +69,26 @@ export class BookingsController {
         @Param('id', new ParseUUIDPipe()) id: string,
     ) {
         return apiSuccess(
-            'Booking retrieved successfully',
+            BOOKING_RESPONSE_MESSAGES.ONE,
             await this.bookingsService.findOne(actor.userId, id),
+        );
+    }
+
+    /*
+     * Unpaid cancel. The service rejects every status that has been charged
+     * or has already left the unpaid states.
+     */
+    @Post(':id/cancel')
+    @HttpCode(200)
+    @ApiOkResponse()
+    async cancel(
+        @CurrentUser() actor: AuthenticatedUser,
+        @Param('id', new ParseUUIDPipe()) id: string,
+        @Body() body: CancelBookingRequestDto,
+    ) {
+        return apiSuccess(
+            BOOKING_RESPONSE_MESSAGES.CANCELLED,
+            await this.bookingsService.cancel(actor.userId, id, body),
         );
     }
 }

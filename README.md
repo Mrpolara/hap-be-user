@@ -241,8 +241,25 @@ items alongside the output; the script does not mathematically prove 3NF:
 - Partial unique indexes preserve rejected/superseded document history and enforce
   one default address/primary vehicle image. Exclusions prevent overlapping holds.
 
-Expired payment holds still require the Phase 5 expiry transition before their
-exclusion-constrained interval can be reused. No expiry job is implemented here.
+`POST /api/v1/bookings` creates `pending_owner_approval` and writes no payment.
+The quote uses the daily rate. `GET /api/v1/bookings` and
+`GET /api/v1/customers/bookings` return the same view: `startAt`, `endAt`, and
+a vehicle summary without owner id or precise coordinates.
+`POST /api/v1/owners/bookings/:id/approve` moves that request to `pending_payment`
+and copies `platform_settings.payment_deadline_minutes` onto `payment_deadline_at`.
+Reject and unpaid cancel do not charge the customer. Razorpay is Phase 5.
+
+Run the expiry command about once a minute outside the API process:
+
+```sh
+npm run expire:booking-holds
+```
+
+`pending_payment` becomes `expired` when `payment_deadline_at` has passed.
+`pending_owner_approval` becomes `expired` when its age passes
+`platform_settings.owner_approval_deadline_minutes` (default 1440, 24 hours).
+Changing that setting changes which open requests the next run expires.
+The command does not read `hold_expires_at` and does not call a payment provider.
 
 ## Local verification
 

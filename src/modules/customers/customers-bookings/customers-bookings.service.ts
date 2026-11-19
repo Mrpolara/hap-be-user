@@ -1,31 +1,19 @@
-// src/modules/customers/customers-bookings/customers-bookings.service.ts
-
 import { Injectable } from '@nestjs/common';
 
-import type { Booking } from '@/database/types';
+import { BookingsService } from '@/modules/bookings/bookings.service';
+import type { BookingView } from '@/modules/bookings/booking.mapper';
 
-import { CustomersBookingsRepository } from './customers-bookings.repository';
-
-/**
- * Provides business logic for retrieving customer bookings.
- *
- * Resolves the authenticated user to a customer profile before
- * retrieving the customer's bookings.
+/*
+ * Alias over the booking service. There is no second query or mapper.
  */
 @Injectable()
 export class CustomersBookingsService {
-    constructor(
-        private readonly customersBookingsRepository: CustomersBookingsRepository,
-    ) {}
+    constructor(private readonly bookings: BookingsService) {}
 
-    /**
-     * Retrieves all bookings belonging to the authenticated customer.
-     *
-     * @param userId Authenticated user ID.
-     * @returns All bookings associated with the customer.
-     * @throws NotFoundException When the customer profile does not exist.
+    /*
+     * Lists the caller's bookings in the shared booking view.
      */
-    async findByUserId(userId: string): Promise<Booking[]> {
-        return this.customersBookingsRepository.findByCustomerId(userId);
+    findByUserId(userId: string): Promise<BookingView[]> {
+        return this.bookings.list(userId);
     }
 }

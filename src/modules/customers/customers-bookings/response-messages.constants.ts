@@ -1,12 +1,8 @@
-// src/modules/customers/customers-bookings/response-messages.constants.ts
-
-/**
- * Response messages used by customer booking APIs.
+/*
+ * Response message for the legacy customer booking list.
+ * The data shape matches /api/v1/bookings.
  */
 export const CUSTOMER_BOOKING_RESPONSE_MESSAGES = {
-    /**
-     * Indicates that the customer's bookings were retrieved successfully.
-     */
     CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY:
         'Customer bookings retrieved successfully',
 } as const;

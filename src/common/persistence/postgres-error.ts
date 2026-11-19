@@ -1,31 +1,51 @@
 /*
- * Walks a driver error, including Drizzle's cause chain, for a unique violation.
+ * Walks a driver error, including DrizzleQueryError.cause, for constraint failures.
+ * Unique violations become ConflictError at the call site. Exclusion violations
+ * are the bookings_no_overlap and availability-block backstop.
+ */
+
+type PostgresErrorNode = {
+    code?: unknown;
+    constraint?: unknown;
+    message?: unknown;
+    cause?: unknown;
+};
+
+function postgresNodes(error: unknown): PostgresErrorNode[] {
+    const seen = new Set<unknown>();
+    const nodes: PostgresErrorNode[] = [];
+    let current: unknown = error;
+    while (current && typeof current === 'object' && !seen.has(current)) {
+        seen.add(current);
+        const node = current as PostgresErrorNode;
+        nodes.push(node);
+        current = node.cause;
+    }
+    return nodes;
+}
+
+/*
  * Returns the constraint name when Postgres reports 23505, otherwise undefined.
  * Callers turn that into ConflictError. Other codes stay untouched.
  */
 export function postgresUniqueViolation(error: unknown): string | undefined {
-    const seen = new Set<unknown>();
-    let current: unknown = error;
-    while (current && typeof current === 'object' && !seen.has(current)) {
-        seen.add(current);
-        const record = current as {
-            code?: unknown;
-            constraint?: unknown;
-            message?: unknown;
-            cause?: unknown;
-        };
-        if (record.code === '23505') {
-            if (typeof record.constraint === 'string' && record.constraint)
-                return record.constraint;
-            if (typeof record.message === 'string') {
-                const match = /unique constraint "([^"]+)"/.exec(
-                    record.message,
-                );
-                if (match) return match[1];
-            }
-            return 'unknown';
+    for (const record of postgresNodes(error)) {
+        if (record.code !== '23505') continue;
+        if (typeof record.constraint === 'string' && record.constraint)
+            return record.constraint;
+        if (typeof record.message === 'string') {
+            const match = /unique constraint "([^"]+)"/.exec(record.message);
+            if (match) return match[1];
         }
-        current = record.cause;
+        return 'unknown';
     }
     return undefined;
+}
+
+/*
+ * True when Postgres reports exclusion violation 23P01 on this error or its cause.
+ * Drizzle wraps the driver error, so the code is often not on the outer object.
+ */
+export function postgresExclusionViolation(error: unknown): boolean {
+    return postgresNodes(error).some((node) => node.code === '23P01');
 }

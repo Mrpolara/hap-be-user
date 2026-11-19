@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '@/database/database.module';
+import { BookingsModule } from '@/modules/bookings/bookings.module';
 
 import { OwnersController } from './owners.controller';
 import { OwnersRepository } from './owners.repository';
@@ -12,11 +13,12 @@ import { OwnersVehiclesRepository } from './owners-vehicles.repository';
 /*
  * Owner profile and fleet.
  * Profile creation grants the owner role in one transaction.
- * Vehicle routes stay on OwnersVehiclesController. Booking decisions are later.
+ * Vehicle routes stay on OwnersVehiclesController. Booking decisions live
+ * on BookingsModule. Block writes lock the vehicle and use that inventory check.
  */
 @Module({
     controllers: [OwnersController, OwnersVehiclesController],
-    imports: [DatabaseModule, FirebaseModule],
+    imports: [DatabaseModule, FirebaseModule, BookingsModule],
     providers: [
         OwnersService,
         OwnersRepository,

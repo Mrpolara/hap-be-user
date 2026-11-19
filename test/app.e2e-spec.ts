@@ -14,6 +14,7 @@ import { runMigrations } from '../scripts/migrate';
 import { PG_POOL } from '@/database/database.constants';
 import { FIREBASE_STORAGE } from '@/integrations/firebase/firebase.constants';
 import { TWILIO_CLIENT } from '@/integrations/twilio/twilio.constants';
+import { BookingsService } from '@/modules/bookings/bookings.service';
 import { AccountErasureStub } from '@/modules/users/account-erasure.stub';
 import { UsersService } from '@/modules/users/users.service';
 import { UsersAddressesService } from '@/modules/users/users-addresses/users-addresses.service';
@@ -91,7 +92,11 @@ describe('Phase 0 real Postgres security gates', () => {
         await pool.query(
             `UPDATE platform_settings
              SET required_vehicle_document_types = ARRAY['rc','insurance','puc']::vehicle_document_type[],
-                 required_commercial_vehicle_document_types = ARRAY['rc','insurance','puc','commercial_permit']::vehicle_document_type[]
+                 required_commercial_vehicle_document_types = ARRAY['rc','insurance','puc','commercial_permit']::vehicle_document_type[],
+                 cancellation_fee_bps = 0,
+                 payment_deadline_minutes = 30,
+                 owner_approval_deadline_minutes = 1440,
+                 dispute_window_days = 7
              WHERE id = 1`,
         );
         jest.clearAllMocks();
@@ -2835,6 +2840,499 @@ describe('Phase 0 real Postgres security gates', () => {
         expect(ids).toEqual(
             expect.arrayContaining([adjacentId, cancelledId, openBlockId]),
         );
+    });
+
+    const loginPhone = async (phoneNumber: string) => {
+        const response = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/verify-otp',
+            payload: {
+                countryCode: '+91',
+                phoneNumber,
+                code: phoneNumber.slice(-6),
+            },
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json<{
+            data: { accessToken: string; user: { id: string } };
+        }>().data;
+    };
+
+    const futureWindow = (offsetDays: number, durationDays = 2) => {
+        const start = new Date(Date.now() + offsetDays * 86_400_000);
+        const end = new Date(start.getTime() + durationDays * 86_400_000);
+        return { start, end };
+    };
+
+    const phase4Fixture = async () => {
+        const customer = await loginPhone('9876543210');
+        const owner = await loginPhone('9876543211');
+        await becomeOwner(owner.accessToken, 'Phase4 Owner');
+        const cityId = await insertCity(
+            `phase4-${customer.user.id.slice(0, 8)}`,
+        );
+        const vehicleId = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO vehicles (owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, security_deposit, latitude, longitude, vehicle_type, transmission, fuel_type, area, city_id)
+                 VALUES ($1, 'HAP', 'Ride', $2, 2025, 2, 'active', 'Blue', 100, 0, 23.022505, 72.571365, 'bike', 'manual', 'petrol', 'Area', $3)
+                 RETURNING id`,
+                [owner.user.id, `GJ4${customer.user.id.slice(0, 6)}`, cityId],
+            )
+        ).rows[0].id;
+        await pool.query(
+            `INSERT INTO user_documents (user_id, document_type, storage_key, status, expires_at)
+             VALUES ($1, 'driving_license', 'uat/phase4-license', 'verified', now() + interval '5 years')`,
+            [customer.user.id],
+        );
+        return { customer, owner, vehicleId };
+    };
+
+    const postBooking = (
+        accessToken: string,
+        vehicleId: string,
+        start: Date,
+        end: Date,
+        key: string,
+    ) =>
+        app.inject({
+            method: 'POST',
+            url: '/api/v1/bookings',
+            headers: {
+                ...bearer(accessToken),
+                'idempotency-key': key,
+            },
+            payload: {
+                vehicleId,
+                startAt: start.toISOString(),
+                endAt: end.toISOString(),
+            },
+        });
+
+    it('Phase4 create is unpaid, idempotent, and blocks overlap, self-booking, and a short trip', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const window = futureWindow(3);
+        const created = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase4-create',
+        );
+        expect(created.statusCode).toBe(201);
+        const data = created.json<{
+            data: {
+                id: string;
+                status: string;
+                startAt: string;
+                endAt: string;
+                amountCharged: string;
+                rentalAmount: string;
+                taxAmount: string;
+                totalAmount: string;
+                paymentDeadlineAt: string | null;
+                vehicle: Record<string, string>;
+            };
+        }>().data;
+        expect(data).toMatchObject({
+            status: 'pending_owner_approval',
+            startAt: window.start.toISOString(),
+            endAt: window.end.toISOString(),
+            amountCharged: '0.00',
+            rentalAmount: '200.00',
+            taxAmount: '36.00',
+            totalAmount: '236.00',
+            paymentDeadlineAt: null,
+            vehicle: {
+                id: vehicleId,
+                brand: 'HAP',
+                model: 'Ride',
+                vehicleType: 'bike',
+                color: 'Blue',
+            },
+        });
+        expect(data.vehicle).not.toHaveProperty('ownerId');
+        expect(data.vehicle).not.toHaveProperty('latitude');
+        expect(JSON.stringify(data)).not.toContain(owner.user.id);
+        expect(JSON.stringify(data)).not.toContain('23.022505');
+        const payments = await pool.query<{ count: string }>(
+            'SELECT count(*) FROM payments',
+        );
+        expect(payments.rows[0].count).toBe('0');
+        const replay = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase4-create',
+        );
+        expect(replay.statusCode).toBe(201);
+        expect(replay.json<{ data: { id: string } }>().data.id).toBe(data.id);
+        const changed = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            new Date(window.end.getTime() + 86_400_000),
+            'phase4-create',
+        );
+        expect(changed.statusCode).toBe(400);
+        expect(changed.json<{ code: string }>().code).toBe('VALIDATION_ERROR');
+        const overlap = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase4-overlap',
+        );
+        expect(overlap.statusCode).toBe(409);
+        expect(overlap.json<{ code: string }>().code).toBe('CONFLICT');
+        const rows = await pool.query<{ count: string }>(
+            'SELECT count(*) FROM bookings',
+        );
+        expect(rows.rows[0].count).toBe('1');
+        const ownStart = futureWindow(10);
+        const own = await postBooking(
+            owner.accessToken,
+            vehicleId,
+            ownStart.start,
+            ownStart.end,
+            'phase4-own',
+        );
+        expect(own.statusCode).toBe(404);
+        const shortStart = futureWindow(12).start;
+        const shortTrip = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            shortStart,
+            new Date(shortStart.getTime() + 3_600_000),
+            'phase4-short',
+        );
+        expect(shortTrip.statusCode).toBe(400);
+        const listed = await app.inject({
+            method: 'GET',
+            url: '/api/v1/bookings',
+            headers: bearer(customer.accessToken),
+        });
+        expect(listed.statusCode).toBe(200);
+        expect(
+            listed.json<{ data: Array<{ id: string; startAt: string }> }>()
+                .data[0],
+        ).toMatchObject({
+            id: data.id,
+            startAt: window.start.toISOString(),
+        });
+        const alias = await app.inject({
+            method: 'GET',
+            url: '/api/v1/customers/bookings',
+            headers: bearer(customer.accessToken),
+        });
+        expect(alias.statusCode).toBe(200);
+        expect(alias.json<{ data: unknown[] }>().data).toEqual(
+            listed.json<{ data: unknown[] }>().data,
+        );
+    });
+
+    it('Phase4 rejects a blocked window, allows the adjacent half-open boundary, and requires a license', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const blocked = futureWindow(20);
+        const block = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${vehicleId}/blocks`,
+            headers: bearer(owner.accessToken),
+            payload: {
+                startsAt: blocked.start.toISOString(),
+                endsAt: blocked.end.toISOString(),
+            },
+        });
+        expect(block.statusCode).toBe(201);
+        const denied = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            blocked.start,
+            blocked.end,
+            'phase4-block',
+        );
+        expect(denied.statusCode).toBe(409);
+        const adjacent = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            blocked.end,
+            new Date(blocked.end.getTime() + 2 * 86_400_000),
+            'phase4-adjacent',
+        );
+        expect(adjacent.statusCode).toBe(201);
+        await pool.query('DELETE FROM user_documents WHERE user_id = $1', [
+            customer.user.id,
+        ]);
+        const open = futureWindow(30);
+        const unlicensed = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            open.start,
+            open.end,
+            'phase4-license',
+        );
+        expect(unlicensed.statusCode).toBe(400);
+        expect(unlicensed.json<{ message: string }>().message).toBe(
+            'A verified driving license is required',
+        );
+    });
+
+    it('Phase4 owner approve and reject charge nothing, and unpaid cancel wins the row lock', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const stranger = await loginPhone('9876543212');
+        const first = futureWindow(40);
+        const second = futureWindow(44);
+        const created = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            first.start,
+            first.end,
+            'phase4-approve',
+        );
+        expect(created.statusCode).toBe(201);
+        const bookingId = created.json<{ data: { id: string } }>().data.id;
+        const ownerList = await app.inject({
+            method: 'GET',
+            url: '/api/v1/owners/bookings',
+            headers: bearer(owner.accessToken),
+        });
+        expect(ownerList.statusCode).toBe(200);
+        const ownerRow = ownerList.json<{
+            data: Array<{
+                id: string;
+                startAt: string;
+                vehicle: Record<string, unknown>;
+            }>;
+        }>().data[0];
+        expect(ownerRow).toMatchObject({
+            id: bookingId,
+            startAt: first.start.toISOString(),
+        });
+        expect(ownerRow.vehicle).not.toHaveProperty('ownerId');
+        expect(ownerRow.vehicle).not.toHaveProperty('latitude');
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                    headers: bearer(stranger.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+        await pool.query(
+            'UPDATE platform_settings SET payment_deadline_minutes = 45 WHERE id = 1',
+        );
+        const [approved, cancelled] = await Promise.all([
+            app.inject({
+                method: 'POST',
+                url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                headers: bearer(owner.accessToken),
+            }),
+            app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/cancel`,
+                headers: bearer(customer.accessToken),
+                payload: {},
+            }),
+        ]);
+        expect(
+            [approved.statusCode, cancelled.statusCode].every(
+                (code) => code === 200 || code === 409,
+            ),
+        ).toBe(true);
+        const stored = (
+            await pool.query<{
+                status: string;
+                cancelled_by: string | null;
+            }>('SELECT status, cancelled_by FROM bookings WHERE id = $1', [
+                bookingId,
+            ])
+        ).rows[0];
+        expect(stored.status).toBe('cancelled');
+        expect(stored.cancelled_by).toBe(customer.user.id);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM payments',
+                )
+            ).rows[0].count,
+        ).toBe('0');
+        const rejectedRequest = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            second.start,
+            second.end,
+            'phase4-reject',
+        );
+        const rejectedId = rejectedRequest.json<{ data: { id: string } }>().data
+            .id;
+        const rejected = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/bookings/${rejectedId}/reject`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(rejected.statusCode).toBe(200);
+        expect(
+            rejected.json<{
+                data: { status: string; amountCharged: string };
+            }>().data,
+        ).toMatchObject({
+            status: 'rejected',
+            amountCharged: '0.00',
+        });
+        const payableWindow = futureWindow(48);
+        const approvedAt = Date.now();
+        const payable = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            payableWindow.start,
+            payableWindow.end,
+            'phase4-pay',
+        );
+        const payableId = payable.json<{ data: { id: string } }>().data.id;
+        const approval = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/bookings/${payableId}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(approval.statusCode).toBe(200);
+        const approvedBody = approval.json<{
+            data: {
+                status: string;
+                paymentDeadlineAt: string;
+                amountCharged: string;
+            };
+        }>().data;
+        expect(approvedBody.status).toBe('pending_payment');
+        expect(approvedBody.amountCharged).toBe('0.00');
+        const deadline = Date.parse(approvedBody.paymentDeadlineAt);
+        expect(deadline).toBeGreaterThanOrEqual(
+            approvedAt + 45 * 60_000 - 5_000,
+        );
+        expect(deadline).toBeLessThanOrEqual(Date.now() + 45 * 60_000 + 5_000);
+        const unpaidCancel = await app.inject({
+            method: 'POST',
+            url: `/api/v1/bookings/${payableId}/cancel`,
+            headers: bearer(customer.accessToken),
+            payload: { reason: 'changed plans' },
+        });
+        expect(unpaidCancel.statusCode).toBe(200);
+        expect(
+            unpaidCancel.json<{
+                data: { status: string; cancelledBy: string };
+            }>().data,
+        ).toMatchObject({
+            status: 'cancelled',
+            cancelledBy: customer.user.id,
+        });
+        await pool.query(
+            `UPDATE bookings SET status = 'confirmed', cancelled_at = NULL, cancelled_by = NULL WHERE id = $1`,
+            [payableId],
+        );
+        const paidCancel = await app.inject({
+            method: 'POST',
+            url: `/api/v1/bookings/${payableId}/cancel`,
+            headers: bearer(customer.accessToken),
+            payload: {},
+        });
+        expect(paidCancel.statusCode).toBe(409);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM payments',
+                )
+            ).rows[0].count,
+        ).toBe('0');
+    });
+
+    it('Phase4 expiry uses the payment deadline and the owner-response SLA, not hold_expires_at', async () => {
+        const { customer, vehicleId } = await phase4Fixture();
+        await pool.query(
+            'UPDATE platform_settings SET owner_approval_deadline_minutes = 30 WHERE id = 1',
+        );
+        const insert = async (
+            status: string,
+            offsetDays: number,
+            createdAgo: string,
+            deadline: string | null,
+            hold: string | null,
+        ) => {
+            await pool.query(
+                `INSERT INTO bookings (customer_id, vehicle_id, start_time, end_time, rental_amount, extras_amount, tax_amount, deposit_amount, total_amount, status, created_at, payment_deadline_at, hold_expires_at)
+                 VALUES ($1, $2, now() + ($3::int * interval '1 day'), now() + ($3::int * interval '1 day') + interval '2 days', 100, 0, 18, 0, 118, $4::booking_status, now() - $5::interval, CASE WHEN $6::text IS NULL THEN NULL ELSE now() + $6::interval END, CASE WHEN $7::text IS NULL THEN NULL ELSE now() + $7::interval END)`,
+                [
+                    customer.user.id,
+                    vehicleId,
+                    offsetDays,
+                    status,
+                    createdAgo,
+                    deadline,
+                    hold,
+                ],
+            );
+        };
+        await insert('pending_owner_approval', 60, '2 hours', null, null);
+        await insert('pending_owner_approval', 64, '5 minutes', null, null);
+        await insert('pending_payment', 68, '1 hour', '-2 hours', '-1 hour');
+        await insert('pending_payment', 72, '1 hour', '2 hours', '-1 hour');
+        await insert('confirmed', 76, '5 days', null, '-1 hour');
+        const expired = await app.get(BookingsService).expireDue(new Date());
+        expect(expired).toHaveLength(2);
+        const statuses = (
+            await pool.query<{ status: string }>(
+                'SELECT status FROM bookings ORDER BY start_time',
+            )
+        ).rows.map((row) => row.status);
+        expect(statuses).toEqual([
+            'expired',
+            'pending_owner_approval',
+            'expired',
+            'pending_payment',
+            'confirmed',
+        ]);
+    });
+
+    it('Phase4 concurrent creates leave one pending_owner_approval row', async () => {
+        const { customer, vehicleId } = await phase4Fixture();
+        const window = futureWindow(80);
+        const [first, second] = await Promise.all([
+            postBooking(
+                customer.accessToken,
+                vehicleId,
+                window.start,
+                window.end,
+                'phase4-race-a',
+            ),
+            postBooking(
+                customer.accessToken,
+                vehicleId,
+                window.start,
+                window.end,
+                'phase4-race-b',
+            ),
+        ]);
+        const codes = [first.statusCode, second.statusCode].sort();
+        expect(codes).toEqual([201, 409]);
+        const rows = await pool.query<{ status: string }>(
+            'SELECT status FROM bookings',
+        );
+        expect(rows.rows).toEqual([{ status: 'pending_owner_approval' }]);
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM payments',
+                )
+            ).rows[0].count,
+        ).toBe('0');
     });
 });
 

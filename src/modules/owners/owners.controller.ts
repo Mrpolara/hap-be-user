@@ -17,12 +17,11 @@ import { UpdateOwnerProfileRequestDto } from './dto/request/update-owner-profile
 import { OwnerProfileResponseDto } from './dto/response/owner-profile.response.dto';
 import { OWNER_RESPONSE_MESSAGES } from './response-messages.constants';
 import { OwnersService } from './owners.service';
-import { OwnersVehiclesService } from './owners-vehicles.service';
 
 /*
- * Owner profile, payout reference, and owner booking list under /api/v1/owners.
+ * Owner profile and payout reference under /api/v1/owners.
  * Default-deny JWT. Profile reads and payout updates require the owner role,
- * which the guard loads from the database.
+ * which the guard loads from the database. Booking routes are separate.
  */
 @Controller({
     path: 'owners',
@@ -31,20 +30,7 @@ import { OwnersVehiclesService } from './owners-vehicles.service';
 @ApiTags('Owners')
 @ApiBearerAuth()
 export class OwnersController {
-    constructor(
-        private readonly ownersService: OwnersService,
-        private readonly vehiclesService: OwnersVehiclesService,
-    ) {}
-
-    @Get('bookings')
-    @Roles('owner')
-    @ApiOkResponse()
-    async getBookings(@CurrentUser() actor: AuthenticatedUser) {
-        return apiSuccess(
-            'Owner bookings retrieved successfully',
-            await this.vehiclesService.listBookings(actor.userId),
-        );
-    }
+    constructor(private readonly ownersService: OwnersService) {}
 
     @Post('me')
     @ApiCreatedResponse({ type: OwnerProfileResponseDto })
