@@ -1,14 +1,15 @@
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import type { UserDocumentDto } from './dto/users-document.dto';
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
-import { Injectable } from '@nestjs/common';
 
 import {
-    ConflictError,
-    DocumentIntegrityException,
-} from '@/common/exceptions/domain.exception';
+    decryptDocumentNumber,
+    encryptDocumentNumber,
+} from '@/common/security/document-number-cipher';
+import { Injectable } from '@nestjs/common';
+
+import { ConflictError } from '@/common/exceptions/domain.exception';
 import { maskDocumentNumber } from '@/common/security/mask-document-number';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
 
@@ -113,51 +114,20 @@ export class UsersDocumentsService {
         };
     }
 
+    /*
+     * Same v1 AES-GCM token as vehicle documents. Associated data is the user id.
+     */
     private encryptNumber(value: string, userId: string): string {
-        const iv = randomBytes(12);
-        const key = Buffer.from(
-            this.config.getOrThrow<string>('DOCUMENT_ENCRYPTION_KEY'),
-            'hex',
-        );
-        const cipher = createCipheriv('aes-256-gcm', key, iv);
-        cipher.setAAD(Buffer.from(userId));
-        const ciphertext = Buffer.concat([
-            cipher.update(value, 'utf8'),
-            cipher.final(),
-        ]);
-        return [
-            'v1',
-            iv.toString('hex'),
-            cipher.getAuthTag().toString('hex'),
-            ciphertext.toString('base64'),
-        ].join(':');
+        return encryptDocumentNumber(value, userId, this.encryptionKey());
     }
 
     private decryptNumber(value: string | null, userId: string): string | null {
         if (value === null) return null;
-        const [version, iv, tag, ciphertext] = value.split(':');
-        if (version !== 'v1' || !iv || !tag || !ciphertext)
-            throw new DocumentIntegrityException();
-        const key = Buffer.from(
-            this.config.getOrThrow<string>('DOCUMENT_ENCRYPTION_KEY'),
-            'hex',
-        );
-        try {
-            const decipher = createDecipheriv(
-                'aes-256-gcm',
-                key,
-                Buffer.from(iv, 'hex'),
-            );
-            decipher.setAAD(Buffer.from(userId));
-            decipher.setAuthTag(Buffer.from(tag, 'hex'));
-            return Buffer.concat([
-                decipher.update(Buffer.from(ciphertext, 'base64')),
-                decipher.final(),
-            ]).toString('utf8');
-        } catch (error) {
-            if (error instanceof DocumentIntegrityException) throw error;
-            throw new DocumentIntegrityException();
-        }
+        return decryptDocumentNumber(value, userId, this.encryptionKey());
+    }
+
+    private encryptionKey(): string {
+        return this.config.getOrThrow<string>('DOCUMENT_ENCRYPTION_KEY');
     }
 
     /*

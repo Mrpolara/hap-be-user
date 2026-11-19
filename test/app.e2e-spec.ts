@@ -88,6 +88,12 @@ describe('Phase 0 real Postgres security gates', () => {
         await pool.query(
             'TRUNCATE users, cities, master_features, auth_rate_limits CASCADE',
         );
+        await pool.query(
+            `UPDATE platform_settings
+             SET required_vehicle_document_types = ARRAY['rc','insurance','puc']::vehicle_document_type[],
+                 required_commercial_vehicle_document_types = ARRAY['rc','insurance','puc','commercial_permit']::vehicle_document_type[]
+             WHERE id = 1`,
+        );
         jest.clearAllMocks();
     });
     afterAll(async () => {
@@ -1071,6 +1077,613 @@ describe('Phase 0 real Postgres security gates', () => {
                 ).statusCode,
             ).toBe(expected);
         }
+    });
+
+    const fleetPayload = (
+        cityId: string,
+        registrationNumber: string,
+        commercialUse = false,
+    ) => ({
+        brand: 'HAP',
+        model: 'Fleet',
+        registrationNumber,
+        manufacturingYear: 2025,
+        seatingCapacity: 2,
+        color: 'Blue',
+        dailyRate: '100.00',
+        latitude: 20,
+        longitude: 70,
+        commercialUse,
+        vehicleType: 'bike',
+        transmission: 'manual',
+        fuelType: 'petrol',
+        area: 'Fleet area',
+        cityId,
+    });
+
+    const becomeOwner = async (accessToken: string, displayName: string) => {
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/owners/me',
+                    headers: bearer(accessToken),
+                    payload: { displayName },
+                })
+            ).statusCode,
+        ).toBe(201);
+    };
+
+    const insertCity = async (slug: string) =>
+        (
+            await pool.query<{ id: string }>(
+                `INSERT INTO cities (name, state, slug, latitude, longitude)
+                 VALUES ($1, 'Test', $2, 20, 70) RETURNING id`,
+                [slug, slug],
+            )
+        ).rows[0].id;
+
+    const createFleetVehicle = async (
+        accessToken: string,
+        cityId: string,
+        registrationNumber: string,
+        commercialUse = false,
+    ) => {
+        const response = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(accessToken),
+            payload: fleetPayload(cityId, registrationNumber, commercialUse),
+        });
+        expect(response.statusCode).toBe(201);
+        return response.json<{
+            data: {
+                id: string;
+                status: string;
+                images: unknown[];
+                documents: unknown[];
+                features: unknown[];
+            };
+        }>().data;
+    };
+
+    const vehicleUploadKey = async (
+        accessToken: string,
+        vehicleId: string,
+        purpose: 'image' | 'document',
+    ) => {
+        const response = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${vehicleId}/uploads`,
+            headers: bearer(accessToken),
+            payload: { purpose, contentType: 'image/jpeg' },
+        });
+        expect(response.statusCode).toBe(201);
+        return response.json<{ data: { storageKey: string } }>().data
+            .storageKey;
+    };
+
+    const addFleetImage = async (
+        accessToken: string,
+        vehicleId: string,
+        isPrimary: boolean,
+    ) => {
+        const storageKey = await vehicleUploadKey(
+            accessToken,
+            vehicleId,
+            'image',
+        );
+        const response = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${vehicleId}/images`,
+            headers: bearer(accessToken),
+            payload: { storageKey, isPrimary },
+        });
+        expect(response.statusCode).toBe(201);
+        return response.json<{ data: { sortOrder: number } }>().data;
+    };
+
+    const addFleetDocument = (
+        accessToken: string,
+        vehicleId: string,
+        documentType: string,
+        extra: { documentNumber?: string; expiresAt?: string } = {},
+    ) =>
+        vehicleUploadKey(accessToken, vehicleId, 'document').then(
+            (storageKey) =>
+                app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/vehicles/${vehicleId}/documents`,
+                    headers: bearer(accessToken),
+                    payload: { documentType, storageKey, ...extra },
+                }),
+        );
+
+    const grantPlatformAdmin = (userId: string) =>
+        pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')",
+            [userId],
+        );
+
+    const vehicleRow = (vehicleId: string) =>
+        pool.query<{
+            status: string;
+            reviewed_by: string | null;
+            commercial_use: boolean;
+        }>(
+            'SELECT status, reviewed_by, commercial_use FROM vehicles WHERE id=$1',
+            [vehicleId],
+        );
+
+    it('Phase2 fleet list returns only the caller vehicles', async () => {
+        const owner = body(await login()).data;
+        const other = await app
+            .get(AuthService)
+            .verifyOtp('+91', '9876543221', '543221');
+        const stranger = await app
+            .get(AuthService)
+            .verifyOtp('+91', '9876543222', '543222');
+        await becomeOwner(owner.accessToken, 'Fleet Owner A');
+        await becomeOwner(other.accessToken, 'Fleet Owner B');
+        const cityId = await insertCity('phase2-fleet');
+        const ownVehicle = await createFleetVehicle(
+            owner.accessToken,
+            cityId,
+            'GJ 01 FLEET A',
+        );
+        const otherVehicle = await createFleetVehicle(
+            other.accessToken,
+            cityId,
+            'GJ 01 FLEET B',
+        );
+        expect(ownVehicle.images).toEqual([]);
+        expect(ownVehicle.documents).toEqual([]);
+        expect(ownVehicle.features).toEqual([]);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/owners/vehicles',
+                })
+            ).statusCode,
+        ).toBe(401);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/owners/vehicles',
+                    headers: bearer(stranger.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+        const ownList = await app.inject({
+            method: 'GET',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(owner.accessToken),
+        });
+        const otherList = await app.inject({
+            method: 'GET',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(other.accessToken),
+        });
+        expect(ownList.statusCode).toBe(200);
+        expect(otherList.statusCode).toBe(200);
+        expect(
+            ownList.json<{ data: { id: string; ownerId: string }[] }>().data,
+        ).toEqual([
+            expect.objectContaining({
+                id: ownVehicle.id,
+                ownerId: owner.user.id,
+            }),
+        ]);
+        expect(
+            otherList
+                .json<{ data: { id: string }[] }>()
+                .data.map((vehicle) => vehicle.id),
+        ).toEqual([otherVehicle.id]);
+    });
+
+    it('Phase2 assigns image order, encrypts document numbers, and conflicts on a live duplicate', async () => {
+        const owner = body(await login()).data;
+        await becomeOwner(owner.accessToken, 'Document Owner');
+        const cityId = await insertCity('phase2-docs');
+        const vehicle = await createFleetVehicle(
+            owner.accessToken,
+            cityId,
+            'GJ 01 DOCS 1',
+        );
+        const firstImage = await addFleetImage(
+            owner.accessToken,
+            vehicle.id,
+            true,
+        );
+        const secondImage = await addFleetImage(
+            owner.accessToken,
+            vehicle.id,
+            false,
+        );
+        expect([firstImage.sortOrder, secondImage.sortOrder]).toEqual([0, 1]);
+        const expired = await addFleetDocument(
+            owner.accessToken,
+            vehicle.id,
+            'rc',
+            { expiresAt: '2020-01-01T00:00:00.000Z' },
+        );
+        expect(expired.statusCode).toBe(201);
+        const replacement = await addFleetDocument(
+            owner.accessToken,
+            vehicle.id,
+            'rc',
+            { documentNumber: 'RC1234567890' },
+        );
+        expect(replacement.statusCode).toBe(201);
+        const replacementBody = replacement.json<{
+            data: { documentNumber: string | null };
+        }>().data;
+        expect(replacementBody.documentNumber).toBe('RC**********');
+        expect(replacementBody.documentNumber).not.toContain('v1:');
+        expect(replacementBody.documentNumber).not.toContain('1234567890');
+        const duplicate = await addFleetDocument(
+            owner.accessToken,
+            vehicle.id,
+            'rc',
+            { documentNumber: 'RC9999999999' },
+        );
+        expect(duplicate.statusCode).toBe(409);
+        expect(duplicate.json<{ success: boolean; code: string }>()).toEqual(
+            expect.objectContaining({ success: false, code: 'CONFLICT' }),
+        );
+        const stored = await pool.query<{
+            status: string;
+            document_number: string | null;
+        }>(
+            `SELECT status, document_number FROM vehicle_documents
+             WHERE vehicle_id=$1 AND document_type='rc' ORDER BY created_at`,
+            [vehicle.id],
+        );
+        expect(stored.rows.map((row) => row.status)).toEqual([
+            'superseded',
+            'pending',
+        ]);
+        expect(stored.rows[1].document_number?.startsWith('v1:')).toBe(true);
+        expect(stored.rows[1].document_number).not.toContain('1234567890');
+        const detail = await app.inject({
+            method: 'GET',
+            url: `/api/v1/owners/vehicles/${vehicle.id}`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(detail.statusCode).toBe(200);
+        const bodyJson = detail.json<{
+            data: {
+                images: { sortOrder: number }[];
+                documents: { documentNumber: string | null; status: string }[];
+                features: unknown[];
+            };
+        }>().data;
+        expect(bodyJson.images.map((image) => image.sortOrder)).toEqual([0, 1]);
+        expect(bodyJson.features).toEqual([]);
+        expect(JSON.stringify(bodyJson.documents)).not.toContain('1234567890');
+        expect(JSON.stringify(bodyJson.documents)).not.toContain('v1:');
+        expect(
+            bodyJson.documents.find((document) => document.status === 'pending')
+                ?.documentNumber,
+        ).toBe('RC**********');
+    });
+
+    it('Phase2 reads required documents from platform settings', async () => {
+        const owner = body(await login()).data;
+        await becomeOwner(owner.accessToken, 'Legal Owner');
+        const cityId = await insertCity('phase2-legal');
+        const commercial = await createFleetVehicle(
+            owner.accessToken,
+            cityId,
+            'GJ 01 LEGAL C',
+            true,
+        );
+        await addFleetImage(owner.accessToken, commercial.id, true);
+        for (const documentType of ['rc', 'insurance', 'puc']) {
+            expect(
+                (
+                    await addFleetDocument(
+                        owner.accessToken,
+                        commercial.id,
+                        documentType,
+                    )
+                ).statusCode,
+            ).toBe(201);
+        }
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/vehicles/${commercial.id}/submit`,
+                    headers: bearer(owner.accessToken),
+                })
+            ).statusCode,
+        ).toBe(400);
+        expect(
+            (
+                await addFleetDocument(
+                    owner.accessToken,
+                    commercial.id,
+                    'commercial_permit',
+                )
+            ).statusCode,
+        ).toBe(201);
+        const submitted = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${commercial.id}/submit`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(submitted.statusCode).toBe(201);
+        expect(submitted.json<{ data: { status: string } }>().data.status).toBe(
+            'pending_verification',
+        );
+        try {
+            await pool.query(
+                `UPDATE platform_settings
+                 SET required_vehicle_document_types = ARRAY['rc']::vehicle_document_type[],
+                     required_commercial_vehicle_document_types = ARRAY['rc']::vehicle_document_type[]
+                 WHERE id = 1`,
+            );
+            const privateVehicle = await createFleetVehicle(
+                owner.accessToken,
+                cityId,
+                'GJ 01 LEGAL P',
+            );
+            await addFleetImage(owner.accessToken, privateVehicle.id, true);
+            expect(
+                (
+                    await addFleetDocument(
+                        owner.accessToken,
+                        privateVehicle.id,
+                        'rc',
+                    )
+                ).statusCode,
+            ).toBe(201);
+            const privateSubmit = await app.inject({
+                method: 'POST',
+                url: `/api/v1/owners/vehicles/${privateVehicle.id}/submit`,
+                headers: bearer(owner.accessToken),
+            });
+            expect(privateSubmit.statusCode).toBe(201);
+            const commercialOnlyRc = await createFleetVehicle(
+                owner.accessToken,
+                cityId,
+                'GJ 01 LEGAL D',
+                true,
+            );
+            await addFleetImage(owner.accessToken, commercialOnlyRc.id, true);
+            expect(
+                (
+                    await addFleetDocument(
+                        owner.accessToken,
+                        commercialOnlyRc.id,
+                        'rc',
+                    )
+                ).statusCode,
+            ).toBe(201);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/vehicles/${commercialOnlyRc.id}/submit`,
+                        headers: bearer(owner.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(201);
+        } finally {
+            await pool.query(
+                `UPDATE platform_settings
+                 SET required_vehicle_document_types = ARRAY['rc','insurance','puc']::vehicle_document_type[],
+                     required_commercial_vehicle_document_types = ARRAY['rc','insurance','puc','commercial_permit']::vehicle_document_type[]
+                 WHERE id = 1`,
+            );
+        }
+    });
+
+    it('Phase2 re-enters review for identity and documents, not for rate, place, images, or features', async () => {
+        const owner = body(await login()).data;
+        await becomeOwner(owner.accessToken, 'Review Owner');
+        await grantPlatformAdmin(owner.user.id);
+        const cityId = await insertCity('phase2-review');
+        const incomplete = await createFleetVehicle(
+            owner.accessToken,
+            cityId,
+            'GJ 01 REVIEW 0',
+        );
+        await pool.query(
+            `UPDATE vehicles SET status='pending_verification' WHERE id=$1`,
+            [incomplete.id],
+        );
+        const blocked = await app.inject({
+            method: 'POST',
+            url: `/api/v1/admin/vehicles/${incomplete.id}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(blocked.statusCode).toBe(400);
+        expect((await vehicleRow(incomplete.id)).rows[0].status).toBe(
+            'pending_verification',
+        );
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    `SELECT count(*) FROM audit_logs
+                     WHERE entity_id=$1 AND action='vehicle.approved'`,
+                    [incomplete.id],
+                )
+            ).rows[0].count,
+        ).toBe('0');
+        const vehicle = await createFleetVehicle(
+            owner.accessToken,
+            cityId,
+            'GJ 01 REVIEW 1',
+        );
+        const activate = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/owners/vehicles/${vehicle.id}/status`,
+            headers: bearer(owner.accessToken),
+            payload: { status: 'active' },
+        });
+        expect(activate.statusCode).toBe(400);
+        expect((await vehicleRow(vehicle.id)).rows[0].status).toBe('draft');
+        await addFleetImage(owner.accessToken, vehicle.id, true);
+        for (const documentType of ['rc', 'insurance', 'puc']) {
+            expect(
+                (
+                    await addFleetDocument(
+                        owner.accessToken,
+                        vehicle.id,
+                        documentType,
+                    )
+                ).statusCode,
+            ).toBe(201);
+        }
+        const submitted = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/vehicles/${vehicle.id}/submit`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(submitted.statusCode).toBe(201);
+        const approved = await app.inject({
+            method: 'POST',
+            url: `/api/v1/admin/vehicles/${vehicle.id}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(approved.statusCode).toBe(201);
+        expect(approved.json<{ data: { status: string } }>().data.status).toBe(
+            'active',
+        );
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    `SELECT count(*) FROM audit_logs
+                     WHERE actor_id=$1 AND action='vehicle.approved' AND entity_id=$2`,
+                    [owner.user.id, vehicle.id],
+                )
+            ).rows[0].count,
+        ).toBe('1');
+        const rate = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/owners/vehicles/${vehicle.id}`,
+            headers: bearer(owner.accessToken),
+            payload: { dailyRate: '180.00' },
+        });
+        expect(rate.statusCode).toBe(200);
+        expect(rate.json<{ data: { status: string } }>().data.status).toBe(
+            'active',
+        );
+        const place = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/owners/vehicles/${vehicle.id}`,
+            headers: bearer(owner.accessToken),
+            payload: { area: 'Moved', latitude: 21, longitude: 71 },
+        });
+        expect(place.statusCode).toBe(200);
+        expect(place.json<{ data: { status: string } }>().data.status).toBe(
+            'active',
+        );
+        await addFleetImage(owner.accessToken, vehicle.id, false);
+        expect((await vehicleRow(vehicle.id)).rows[0].status).toBe('active');
+        const featureId = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO master_features (name) VALUES ('Helmet') RETURNING id`,
+            )
+        ).rows[0].id;
+        const features = await app.inject({
+            method: 'PUT',
+            url: `/api/v1/owners/vehicles/${vehicle.id}/features`,
+            headers: bearer(owner.accessToken),
+            payload: {
+                features: [
+                    {
+                        extraFeatureId: featureId,
+                        price: '10.00',
+                        maxQuantity: 1,
+                        isAvailable: true,
+                        isMandatory: false,
+                    },
+                ],
+            },
+        });
+        expect(features.statusCode).toBe(200);
+        expect((await vehicleRow(vehicle.id)).rows[0].status).toBe('active');
+        const registration = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/owners/vehicles/${vehicle.id}`,
+            headers: bearer(owner.accessToken),
+            payload: { registrationNumber: 'GJ 01 REVIEW 2' },
+        });
+        expect(registration.statusCode).toBe(200);
+        expect(
+            registration.json<{ data: { status: string } }>().data.status,
+        ).toBe('pending_verification');
+        expect((await vehicleRow(vehicle.id)).rows[0].reviewed_by).toBeNull();
+        const reapproved = await app.inject({
+            method: 'POST',
+            url: `/api/v1/admin/vehicles/${vehicle.id}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(reapproved.statusCode).toBe(201);
+        const commercial = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/owners/vehicles/${vehicle.id}`,
+            headers: bearer(owner.accessToken),
+            payload: { commercialUse: true },
+        });
+        expect(commercial.statusCode).toBe(200);
+        expect(
+            commercial.json<{ data: { status: string } }>().data.status,
+        ).toBe('pending_verification');
+        expect(
+            (
+                await addFleetDocument(
+                    owner.accessToken,
+                    vehicle.id,
+                    'commercial_permit',
+                )
+            ).statusCode,
+        ).toBe(201);
+        const withPermit = await app.inject({
+            method: 'POST',
+            url: `/api/v1/admin/vehicles/${vehicle.id}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(withPermit.statusCode).toBe(201);
+        expect((await vehicleRow(vehicle.id)).rows[0]).toEqual(
+            expect.objectContaining({
+                status: 'active',
+                commercial_use: true,
+            }),
+        );
+        await pool.query(
+            `UPDATE vehicle_documents
+             SET expires_at='2020-01-01T00:00:00.000Z'
+             WHERE vehicle_id=$1 AND document_type='insurance' AND status IN ('pending','under_review','verified')`,
+            [vehicle.id],
+        );
+        expect(
+            (await addFleetDocument(owner.accessToken, vehicle.id, 'insurance'))
+                .statusCode,
+        ).toBe(201);
+        expect((await vehicleRow(vehicle.id)).rows[0].status).toBe(
+            'pending_verification',
+        );
+    });
+
+    it('Phase2 duplicate registration is a conflict', async () => {
+        const owner = body(await login()).data;
+        await becomeOwner(owner.accessToken, 'Plate Owner');
+        const cityId = await insertCity('phase2-plate');
+        await createFleetVehicle(owner.accessToken, cityId, 'GJ 01 PLATE 1');
+        const duplicate = await app.inject({
+            method: 'POST',
+            url: '/api/v1/owners/vehicles',
+            headers: bearer(owner.accessToken),
+            payload: fleetPayload(cityId, 'GJ01PLATE1'),
+        });
+        expect(duplicate.statusCode).toBe(409);
+        expect(duplicate.json<{ code: string }>().code).toBe('CONFLICT');
     });
 
     it('Phase1 role reads reflect revocation without trusting token claims', async () => {

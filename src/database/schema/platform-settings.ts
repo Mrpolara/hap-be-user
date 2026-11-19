@@ -7,6 +7,8 @@ import {
     timestamp,
 } from 'drizzle-orm/pg-core';
 
+import { vehicleDocumentTypeEnum } from './enums';
+
 /*
  * Singleton platform configuration.
  * cancellation_fee_bps defaults to 0. dispute_window_days defaults to 7.
@@ -16,6 +18,10 @@ import {
  * kyc_retention_years is the calendar-year wait before soft-deleted KYC is
  * eligible for erasure. account_erasure_policy_confirmed stays false until a
  * human confirms that policy. The Phase 1 stub reads both and does not erase.
+ * required_vehicle_document_types is the legal list for private vehicles.
+ * required_commercial_vehicle_document_types is the legal list when
+ * commercial_use is true. The default commercial list includes
+ * commercial_permit. Services read these arrays and do not hardcode them.
  */
 export const platformSettings = pgTable(
     'platform_settings',
@@ -35,6 +41,22 @@ export const platformSettings = pgTable(
         )
             .notNull()
             .default(false),
+        requiredVehicleDocumentTypes: vehicleDocumentTypeEnum(
+            'required_vehicle_document_types',
+        )
+            .array()
+            .notNull()
+            .default(
+                sql`ARRAY['rc','insurance','puc']::vehicle_document_type[]`,
+            ),
+        requiredCommercialVehicleDocumentTypes: vehicleDocumentTypeEnum(
+            'required_commercial_vehicle_document_types',
+        )
+            .array()
+            .notNull()
+            .default(
+                sql`ARRAY['rc','insurance','puc','commercial_permit']::vehicle_document_type[]`,
+            ),
         updatedAt: timestamp('updated_at', { withTimezone: true })
             .defaultNow()
             .notNull(),
@@ -60,6 +82,14 @@ export const platformSettings = pgTable(
         check(
             'platform_settings_kyc_retention_years_check',
             sql`${table.kycRetentionYears} BETWEEN 0 AND 100`,
+        ),
+        check(
+            'platform_settings_private_doc_types_check',
+            sql`cardinality(${table.requiredVehicleDocumentTypes}) >= 1`,
+        ),
+        check(
+            'platform_settings_commercial_doc_types_check',
+            sql`cardinality(${table.requiredCommercialVehicleDocumentTypes}) >= 1`,
         ),
     ],
 );

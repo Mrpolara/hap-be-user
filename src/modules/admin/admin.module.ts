@@ -8,6 +8,11 @@ import { AdminVehiclesRepository } from './admin-vehicles.repository';
 import { VehiclesController } from './vehicles.controller';
 import { VehiclesService } from './vehicles.service';
 
+/*
+ * Admin review.
+ * Vehicle approve and reject, and user-document verify and reject, each commit
+ * the decision and its audit row together. Roles are loaded from the database.
+ */
 @Module({
     controllers: [AdminController, VehiclesController],
     imports: [DatabaseModule, UsersDocumentsModule],

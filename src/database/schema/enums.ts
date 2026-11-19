@@ -61,6 +61,12 @@ export const documentStatusEnum = pgEnum('document_status', [
     'rejected',
 ]);
 
+/*
+ * Owner fleet lifecycle.
+ * draft or rejected is submitted to pending_verification.
+ * Admin review is the only path from that queue to active or rejected.
+ * After approval the owner may toggle only active and inactive.
+ */
 export const vehicleStatusEnum = pgEnum('vehicle_status', [
     'draft',
     'pending_verification',
@@ -85,6 +91,13 @@ export const userRoleEnum = pgEnum('user_role', [
     'sub_admin',
     'platform_admin',
 ]);
+/*
+ * Legal vehicle document types.
+ * rc, insurance, puc, and commercial_permit are the extensible set.
+ * Which of them are required for a listing lives in platform_settings,
+ * not in a service-side array. Adding a value here does not by itself
+ * change the legal list.
+ */
 export const vehicleDocumentTypeEnum = pgEnum('vehicle_document_type', [
     'rc',
     'insurance',

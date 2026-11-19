@@ -35,6 +35,7 @@ import { OwnersVehiclesService } from './owners-vehicles.service';
 /*
  * Owner fleet under /api/v1/owners/vehicles.
  * Default-deny JWT plus the owner role from the database.
+ * GET / lists only the caller's vehicles. GET /:id is one owned vehicle.
  */
 @ApiTags('Owners')
 @ApiBearerAuth()
@@ -42,6 +43,18 @@ import { OwnersVehiclesService } from './owners-vehicles.service';
 @Controller({ path: 'owners/vehicles', version: '1' })
 export class OwnersVehiclesController {
     constructor(private readonly vehiclesService: OwnersVehiclesService) {}
+
+    /*
+     * Fleet list for the authenticated owner. Another owner's vehicles are absent.
+     */
+    @Get()
+    @ApiOkResponse()
+    async list(@CurrentUser() actor: AuthenticatedUser) {
+        return apiSuccess(
+            OWNER_RESPONSE_MESSAGES.VEHICLES_RETRIEVED,
+            await this.vehiclesService.list(actor.userId),
+        );
+    }
 
     @Post()
     @ApiCreatedResponse()

@@ -1,5 +1,10 @@
-// src/database/schema/vehicles.ts
-
+/*
+ * Owner fleet rows.
+ * status follows vehicle_status: draft or rejected, then pending_verification,
+ * then admin active or rejected. The owner toggles only active and inactive.
+ * registration_number_normalized is the generated identity key. A second
+ * vehicle with the same normalized plate is a conflict.
+ */
 import { sql } from 'drizzle-orm';
 import { cities } from './cities';
 import { users } from './users';

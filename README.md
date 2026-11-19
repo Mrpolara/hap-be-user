@@ -172,10 +172,18 @@ database `hap_development`. The ignored `.env` contains separate `hap_app` and
 application. The fixture database below remains separate from development data.
 
 User document numbers are encrypted with AES-256-GCM and user-bound associated
-data. API responses mask every digit of `documentNumber`. The ciphertext stays
-in Postgres. `DOCUMENT_ENCRYPTION_KEY` must contain 64 hex characters and must
-be kept stable and backed up securely; replacing it without re-encrypting
-existing rows will make document numbers unreadable.
+data. Vehicle document numbers use the same token, bound to the vehicle id.
+API responses mask every digit of `documentNumber` and do not return
+ciphertext. A vehicle number written before encryption is masked as legacy
+plaintext and is not returned in full. `DOCUMENT_ENCRYPTION_KEY` must contain
+64 hex characters and must be kept stable and backed up securely; replacing it
+without re-encrypting existing rows will make document numbers unreadable.
+
+Required vehicle documents are `platform_settings.required_vehicle_document_types`
+for private vehicles and `required_commercial_vehicle_document_types` when
+`commercial_use` is true. Defaults are `rc`, `insurance`, `puc`, plus
+`commercial_permit` for commercial vehicles. Submit and admin approval read
+those arrays. Changing them does not rewrite vehicles already reviewed.
 
 User uploads use the private Firebase Storage bucket named by
 `FIREBASE_STORAGE_BUCKET`. The API issues five-minute, create-only signed PUT

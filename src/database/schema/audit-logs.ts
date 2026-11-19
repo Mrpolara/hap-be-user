@@ -1,3 +1,9 @@
+/*
+ * Append-only admin decisions.
+ * Vehicle approve and reject, and user-document verify and reject, write
+ * one row in the same transaction as the status change. actor_id is the
+ * admin loaded from the database, not a client-supplied id.
+ */
 import {
     pgTable,
     uuid,

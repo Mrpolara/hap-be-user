@@ -1,0 +1,130 @@
+import { ValidationError } from '@/common/exceptions/domain.exception';
+import type { Vehicle } from '@/database/types';
+
+import { VehiclesService } from './vehicles.service';
+
+const KEY = 'e'.repeat(64);
+
+function sampleVehicle(overrides: Partial<Vehicle> = {}): Vehicle {
+    return {
+        id: 'veh-1',
+        ownerId: 'owner-1',
+        brand: 'HAP',
+        model: 'One',
+        registrationNumber: 'GJ01AA0001',
+        registrationNumberNormalized: 'GJ01AA0001',
+        manufacturingYear: 2024,
+        seatingCapacity: 2,
+        status: 'pending_verification',
+        color: 'Blue',
+        dailyRate: '100.00',
+        securityDeposit: '0.00',
+        latitude: '20.000000',
+        longitude: '70.000000',
+        commercialUse: true,
+        submittedAt: new Date('2026-01-01T00:00:00.000Z'),
+        reviewedAt: null,
+        reviewedBy: null,
+        rejectionReason: null,
+        vehicleType: 'bike',
+        transmission: 'manual',
+        fuelType: 'petrol',
+        area: 'Area',
+        cityId: 'city-1',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        ...overrides,
+    };
+}
+
+describe('Admin VehiclesService', () => {
+    const repository = {
+        lockById: jest.fn(),
+        artifactsFor: jest.fn(),
+        requiredDocumentTypes: jest.fn(),
+        review: jest.fn(),
+        listPending: jest.fn(),
+    };
+    let service: VehiclesService;
+
+    beforeEach(() => {
+        jest.resetAllMocks();
+        service = new VehiclesService(
+            repository as never,
+            {
+                transaction: (fn: (handle: unknown) => Promise<unknown>) =>
+                    fn('tx'),
+            } as never,
+            { getOrThrow: () => KEY } as never,
+        );
+    });
+
+    it('does not approve or write an audit when the configured packet is incomplete', async () => {
+        repository.lockById.mockResolvedValue(sampleVehicle());
+        repository.artifactsFor.mockResolvedValue({
+            images: [{ isPrimary: true, vehicleId: 'veh-1' }],
+            documents: [],
+            features: [],
+        });
+        repository.requiredDocumentTypes.mockResolvedValue({
+            privateTypes: ['rc'],
+            commercialTypes: ['rc'],
+        });
+        await expect(
+            service.approve('admin-1', 'veh-1'),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(repository.review).not.toHaveBeenCalled();
+    });
+
+    it('approves a commercial vehicle against the configured list and masks numbers', async () => {
+        const stored = 'RC1234567890';
+        repository.lockById.mockResolvedValue(sampleVehicle());
+        repository.requiredDocumentTypes.mockResolvedValue({
+            privateTypes: ['insurance'],
+            commercialTypes: ['rc'],
+        });
+        repository.artifactsFor.mockResolvedValue({
+            images: [
+                {
+                    id: 'img-1',
+                    vehicleId: 'veh-1',
+                    storageKey: 'key',
+                    sortOrder: 0,
+                    isPrimary: true,
+                    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            ],
+            documents: [
+                {
+                    id: 'doc-1',
+                    vehicleId: 'veh-1',
+                    documentType: 'rc',
+                    documentNumber: stored,
+                    storageKey: 'doc-key',
+                    status: 'pending',
+                    rejectionReason: null,
+                    verifiedAt: null,
+                    reviewedAt: null,
+                    expiresAt: null,
+                    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+                    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            ],
+            features: [],
+        });
+        repository.review.mockResolvedValue(
+            sampleVehicle({ status: 'active', reviewedBy: 'admin-1' }),
+        );
+        const view = await service.approve('admin-1', 'veh-1');
+        expect(repository.review).toHaveBeenCalledWith(
+            'admin-1',
+            'veh-1',
+            'active',
+            null,
+            'tx',
+        );
+        expect(view.status).toBe('active');
+        expect(view.documents[0].documentNumber).toBe('RC**********');
+        expect(JSON.stringify(view)).not.toContain(stored);
+    });
+});

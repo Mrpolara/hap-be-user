@@ -1,9 +1,16 @@
-// src/database/schema/vehicle-documents.ts
-
+/*
+ * Legal files for one vehicle.
+ * document_number is AES-GCM ciphertext (or legacy plaintext written before
+ * encryption) and is wider than the owner-supplied identifier so the v1
+ * token fits. API responses mask it. The partial unique index allows a new
+ * row only after the previous live row is rejected, superseded, or no longer
+ * live. Expired live rows are superseded by the service before insert.
+ */
 import { sql } from 'drizzle-orm';
 import {
     index,
     pgTable,
+    text,
     timestamp,
     uniqueIndex,
     uuid,
@@ -27,9 +34,7 @@ export const vehicleDocuments = pgTable(
 
         documentType: vehicleDocumentTypeEnum('document_type').notNull(),
 
-        documentNumber: varchar('document_number', {
-            length: 100,
-        }),
+        documentNumber: text('document_number'),
 
         storageKey: varchar('storage_key', {
             length: 500,

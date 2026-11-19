@@ -3,6 +3,7 @@ export const OWNER_RESPONSE_MESSAGES = {
     PROFILE_RETRIEVED: 'Owner profile retrieved successfully',
     PROFILE_UPDATED: 'Owner profile updated successfully',
     PAYOUT_UPDATED: 'Payout details updated successfully',
+    VEHICLES_RETRIEVED: 'Vehicles retrieved successfully',
     VEHICLE_CREATED: 'Vehicle created successfully',
     VEHICLE_RETRIEVED: 'Vehicle retrieved successfully',
     VEHICLE_UPDATED: 'Vehicle updated successfully',
