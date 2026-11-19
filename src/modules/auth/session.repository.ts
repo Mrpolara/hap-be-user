@@ -11,11 +11,9 @@ import type {
 import { sessions, users, userRoles } from '@/database/schema';
 import type { NewSession, Session, UserRole } from '@/database/types';
 
-/**
- * Handles database operations for authentication sessions.
- *
- * Provides session creation, lookup, refresh-token rotation,
- * and session revocation operations.
+/*
+ * Session rows. An active session is unrevoked, unexpired, and belongs to a
+ * user who is active and not soft-deleted. Roles on that read exclude revoked grants.
  */
 @Injectable()
 export class SessionRepository {
@@ -24,12 +22,9 @@ export class SessionRepository {
         private readonly db: DrizzleDb,
     ) {}
 
-    /**
-     * Creates a new authentication session.
-     *
-     * @param data Session data to persist.
-     * @param db Database connection or transaction.
-     * @returns The newly created session.
+    /*
+     * Inserts the session on the caller's connection so login can commit it
+     * with user creation.
      */
     async createSession(
         data: NewSession,
@@ -40,13 +35,6 @@ export class SessionRepository {
         return session;
     }
 
-    /**
-     * Finds an authentication session by its ID.
-     *
-     * @param sessionId Session ID to search for.
-     * @param db Database connection or transaction.
-     * @returns The session when found, otherwise undefined.
-     */
     async findById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
@@ -56,12 +44,9 @@ export class SessionRepository {
         });
     }
 
-    /**
-     * Finds an unexpired session that has not been revoked.
-     *
-     * @param sessionId Session ID to search for.
-     * @param db Database connection or transaction.
-     * @returns The active session when found, otherwise undefined.
+    /*
+     * Active means unrevoked, unexpired, user status active, and deleted_at null.
+     * roles are the unrevoked grants. This is the RolesGuard source for the request.
      */
     async findActiveById(
         sessionId: string,
@@ -96,17 +81,9 @@ export class SessionRepository {
         return result ? { ...result.session, roles: result.roles } : undefined;
     }
 
-    /**
-     * Rotates the refresh-token hash for an active session.
-     *
-     * The current hash is included in the update condition so that
-     * an already-used refresh token revokes the session atomically.
-     *
-     * @param sessionId Session ID to update.
-     * @param currentRefreshTokenHash Existing refresh-token hash.
-     * @param newRefreshTokenHash New refresh-token hash.
-     * @param db Database connection or transaction.
-     * @returns Updated session when rotation succeeds, otherwise undefined.
+    /*
+     * Locks the session. A presented hash that is not the stored hash revokes
+     * the session and returns undefined so the reuse cannot mint a new pair.
      */
     async rotateRefreshToken(
         sessionId: string,
@@ -131,7 +108,10 @@ export class SessionRepository {
 
             if (activeSession.refreshTokenHash !== currentRefreshTokenHash) {
                 await this.revokeSession(sessionId, tx);
-                // Return so the revocation commits before the service rejects the request.
+                /*
+                 * Returning lets this transaction commit the revocation before
+                 * the service rejects the reused refresh token.
+                 */
                 return undefined;
             }
 
@@ -149,12 +129,8 @@ export class SessionRepository {
         });
     }
 
-    /**
-     * Revokes a single active authentication session.
-     *
-     * @param sessionId Session ID to revoke.
-     * @param db Database connection or transaction.
-     * @returns Revoked session when found, otherwise undefined.
+    /*
+     * Sets revoked_at once. A second revoke does not move the timestamp.
      */
     async revokeSession(
         sessionId: string,
@@ -172,11 +148,8 @@ export class SessionRepository {
         return session;
     }
 
-    /**
-     * Revokes all active sessions belonging to a user.
-     *
-     * @param userId Internal HAP user ID.
-     * @param db Database connection or transaction.
+    /*
+     * Revokes every still-open session for the user. Already revoked rows stay.
      */
     async revokeAllUserSessions(
         userId: string,

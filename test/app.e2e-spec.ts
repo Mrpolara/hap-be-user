@@ -14,6 +14,7 @@ import { runMigrations } from '../scripts/migrate';
 import { PG_POOL } from '@/database/database.constants';
 import { FIREBASE_STORAGE } from '@/integrations/firebase/firebase.constants';
 import { TWILIO_CLIENT } from '@/integrations/twilio/twilio.constants';
+import { AccountErasureStub } from '@/modules/users/account-erasure.stub';
 import { UsersService } from '@/modules/users/users.service';
 import { UsersAddressesService } from '@/modules/users/users-addresses/users-addresses.service';
 import { UsersDocumentsService } from '@/modules/users/users-documents/users-documents.service';
@@ -332,6 +333,268 @@ describe('Phase 0 real Postgres security gates', () => {
                 })
             ).statusCode,
         ).toBe(401);
+    });
+
+    it('Phase1 account deletion sets deleted_at and keeps KYC rows', async () => {
+        const tokens = body(await login()).data;
+        const document = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(tokens.accessToken),
+            payload: {
+                documentType: 'identity',
+                storageKey: `uat/users/${tokens.user.id}/documents/${randomUUID()}`,
+            },
+        });
+        expect(document.statusCode).toBe(201);
+        const deleted = await app.inject({
+            method: 'DELETE',
+            url: '/api/v1/users/me',
+            headers: bearer(tokens.accessToken),
+        });
+        expect(deleted.statusCode).toBe(200);
+        expect(deleted.json()).toEqual({
+            success: true,
+            message: 'Account deleted successfully',
+            data: { deletedAt: expect.any(String) as unknown },
+        });
+        const stored = await pool.query<{
+            deleted_at: Date;
+            phone_e164: string;
+            documents: string;
+        }>(
+            `SELECT u.deleted_at, u.phone_e164,
+                (SELECT count(*) FROM user_documents d WHERE d.user_id = u.id) AS documents
+             FROM users u`,
+        );
+        expect(stored.rows[0].deleted_at).not.toBeNull();
+        expect(stored.rows[0].phone_e164).toBe('+919876543210');
+        expect(stored.rows[0].documents).toBe('1');
+        const again = await app.get(UsersService).deleteAccount(tokens.user.id);
+        expect(again.deletedAt).toBe(
+            deleted.json<{ data: { deletedAt: string } }>().data.deletedAt,
+        );
+        expect((await login()).statusCode).toBe(403);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+    });
+
+    it('Phase1 logout revokes only the current session', async () => {
+        const first = body(await login()).data;
+        const second = body(await login()).data;
+        const logout = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/logout',
+            headers: bearer(first.accessToken),
+        });
+        expect(logout.statusCode).toBe(200);
+        expect(logout.json()).toEqual({
+            success: true,
+            message: 'Logged out successfully',
+            data: null,
+        });
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(first.accessToken),
+                })
+            ).statusCode,
+        ).toBe(401);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(second.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+    });
+
+    it('Phase1 logout-all revokes every session for the user', async () => {
+        const first = body(await login()).data;
+        const second = body(await login()).data;
+        const logout = await app.inject({
+            method: 'POST',
+            url: '/api/v1/auth/logout-all',
+            headers: bearer(second.accessToken),
+        });
+        expect(logout.statusCode).toBe(200);
+        expect(logout.json()).toEqual({
+            success: true,
+            message: 'All sessions revoked successfully',
+            data: null,
+        });
+        for (const token of [first.accessToken, second.accessToken]) {
+            expect(
+                (
+                    await app.inject({
+                        method: 'GET',
+                        url: '/api/v1/users/me',
+                        headers: bearer(token),
+                    })
+                ).statusCode,
+            ).toBe(401);
+        }
+    });
+
+    it('Phase1 role revocation is enforced by RolesGuard on the next request', async () => {
+        const tokens = body(await login()).data;
+        const pending = () =>
+            app.inject({
+                method: 'GET',
+                url: '/api/v1/admin/vehicles',
+                headers: bearer(tokens.accessToken),
+            });
+        expect((await pending()).statusCode).toBe(403);
+        await pool.query(
+            "INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')",
+            [tokens.user.id],
+        );
+        expect((await pending()).statusCode).toBe(200);
+        await pool.query(
+            "UPDATE user_roles SET revoked_at = now() WHERE user_id = $1 AND role = 'platform_admin'",
+            [tokens.user.id],
+        );
+        expect((await pending()).statusCode).toBe(403);
+    });
+
+    it('Phase1 erasure stub reads retention settings and does not delete', async () => {
+        const tokens = body(await login()).data;
+        await pool.query(
+            `INSERT INTO user_documents (user_id, document_type, storage_key, status, verified_at)
+             VALUES ($1, 'identity', $2, 'verified', now() - interval '3 years')`,
+            [
+                tokens.user.id,
+                `uat/users/${tokens.user.id}/documents/${randomUUID()}`,
+            ],
+        );
+        await pool.query(
+            "UPDATE users SET deleted_at = now() - interval '3 years' WHERE id = $1",
+            [tokens.user.id],
+        );
+        const before = await pool.query<{ documents: string; users: string }>(
+            `SELECT (SELECT count(*) FROM user_documents) AS documents,
+                    (SELECT count(*) FROM users) AS users`,
+        );
+        try {
+            await pool.query(
+                'UPDATE platform_settings SET kyc_retention_years = 1, account_erasure_policy_confirmed = false WHERE id = 1',
+            );
+            const eligible = await app.get(AccountErasureStub).evaluate();
+            expect(eligible.executed).toBe(false);
+            expect(eligible.retentionYears).toBe(1);
+            expect(eligible.policyConfirmed).toBe(false);
+            expect(eligible.eligibleCount).toBe(1);
+            expect(eligible.statement).toContain('does not run');
+            expect(eligible.statement).toContain('does not delete');
+            await pool.query(
+                'UPDATE platform_settings SET kyc_retention_years = 10 WHERE id = 1',
+            );
+            const waiting = await app.get(AccountErasureStub).evaluate();
+            expect(waiting.retentionYears).toBe(10);
+            expect(waiting.eligibleCount).toBe(0);
+            expect(waiting.withinRetentionCount).toBe(1);
+            await pool.query(
+                'UPDATE users SET lawful_hold_reason = $2 WHERE id = $1',
+                [tokens.user.id, 'tax assessment'],
+            );
+            await pool.query(
+                'UPDATE platform_settings SET kyc_retention_years = 1 WHERE id = 1',
+            );
+            const held = await app.get(AccountErasureStub).evaluate();
+            expect(held.eligibleCount).toBe(0);
+            expect(held.heldCount).toBe(1);
+            const after = await pool.query<{
+                documents: string;
+                users: string;
+            }>(
+                `SELECT (SELECT count(*) FROM user_documents) AS documents,
+                        (SELECT count(*) FROM users) AS users`,
+            );
+            expect(after.rows[0]).toEqual(before.rows[0]);
+        } finally {
+            await pool.query(
+                `UPDATE platform_settings
+                 SET kyc_retention_years = 1,
+                     account_erasure_policy_confirmed = false,
+                     updated_at = now()
+                 WHERE id = 1`,
+            );
+        }
+    });
+
+    it('Phase1 profile and document reads do not move retention anchors', async () => {
+        const tokens = body(await login()).data;
+        const created = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/documents',
+            headers: bearer(tokens.accessToken),
+            payload: {
+                documentType: 'identity',
+                storageKey: `uat/users/${tokens.user.id}/documents/${randomUUID()}`,
+            },
+        });
+        expect(created.statusCode).toBe(201);
+        await pool.query(
+            "UPDATE user_documents SET verified_at = now() - interval '1 year', updated_at = now() - interval '1 year'",
+        );
+        await pool.query(
+            "UPDATE users SET updated_at = now() - interval '1 year' WHERE id = $1",
+            [tokens.user.id],
+        );
+        const before = await pool.query<{
+            verified_at: Date;
+            document_updated_at: Date;
+            user_updated_at: Date;
+        }>(
+            `SELECT d.verified_at, d.updated_at AS document_updated_at, u.updated_at AS user_updated_at
+             FROM user_documents d JOIN users u ON u.id = d.user_id`,
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me/documents',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/users/me',
+                    headers: bearer(tokens.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        const after = await pool.query<{
+            verified_at: Date;
+            document_updated_at: Date;
+            user_updated_at: Date;
+        }>(
+            `SELECT d.verified_at, d.updated_at AS document_updated_at, u.updated_at AS user_updated_at
+             FROM user_documents d JOIN users u ON u.id = d.user_id`,
+        );
+        expect(after.rows[0].verified_at.toISOString()).toBe(
+            before.rows[0].verified_at.toISOString(),
+        );
+        expect(after.rows[0].document_updated_at.toISOString()).toBe(
+            before.rows[0].document_updated_at.toISOString(),
+        );
+        expect(after.rows[0].user_updated_at.toISOString()).toBe(
+            before.rows[0].user_updated_at.toISOString(),
+        );
     });
 
     it('Phase3 grants the owner role transactionally and enforces it from the database', async () => {
@@ -1369,16 +1632,16 @@ describe('Phase 0 real Postgres security gates', () => {
             state: 'Test',
             postalCode: '12345',
         };
+        const createdAddress = await app.inject({
+            method: 'POST',
+            url: '/api/v1/users/me/addresses',
+            headers: bearer(first.accessToken),
+            payload: address,
+        });
+        expect(createdAddress.statusCode).toBe(201);
         expect(
-            (
-                await app.inject({
-                    method: 'POST',
-                    url: '/api/v1/users/me/addresses',
-                    headers: bearer(first.accessToken),
-                    payload: address,
-                })
-            ).statusCode,
-        ).toBe(201);
+            createdAddress.json<{ data: Record<string, unknown> }>().data,
+        ).not.toHaveProperty('userId');
         expect(
             (
                 await app.inject({

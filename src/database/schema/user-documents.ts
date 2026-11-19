@@ -1,5 +1,10 @@
-// src/database/schema/customer-documents.ts
-
+/*
+ * One live document per user and type. The partial unique index
+ * user_documents_user_id_document_type_idx covers pending, under_review, and
+ * verified. Expired live rows are superseded before insert. A remaining live
+ * row is a conflict the document service rejects. Reads do not change
+ * verified_at, which is a KYC retention anchor.
+ */
 import { sql } from 'drizzle-orm';
 import {
     text,

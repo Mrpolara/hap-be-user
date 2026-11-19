@@ -6,6 +6,10 @@ import type { UserRole } from '@/database/types';
 import type { AuthenticatedUser } from '../auth.types';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 
+/*
+ * Compares the route's roles with the roles JwtStrategy loaded from
+ * user_roles for this request. A revoked grant is already absent there.
+ */
 @Injectable()
 export class RolesGuard implements CanActivate {
     constructor(private readonly reflector: Reflector) {}

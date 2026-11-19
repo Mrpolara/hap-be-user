@@ -1,5 +1,3 @@
-// src/modules/users/users-addresses/users-addresses.repository.ts
-
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 
@@ -9,29 +7,18 @@ import type {
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
 import { userAddresses, users } from '@/database/schema';
-import type { UserAddress, NewUserAddress } from '@/database/types';
+import type { NewUserAddress, UserAddress } from '@/database/types';
 
-/**
- * Provides database operations for user addresses.
- *
- * This repository is responsible only for persistence and does not
- * contain user-facing business logic.
+/*
+ * Address persistence. The default-address swap runs on the transaction the
+ * service passes. This repository does not open that transaction.
  */
 @Injectable()
 export class UsersAddressesRepository {
-    constructor(
-        @Inject(DRIZZLE_DB)
-        private readonly db: DrizzleDb,
-    ) {}
+    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
-    /**
-     * Retrieves all addresses belonging to a user.
-     *
-     * Results are ordered from newest to oldest based on creation time.
-     *
-     * @param userId User profile ID.
-     * @param db Database connection or transaction to use.
-     * @returns All addresses belonging to the user.
+    /*
+     * Read of the caller's addresses. Does not update rows.
      */
     async findByUserId(
         userId: string,
@@ -44,39 +31,34 @@ export class UsersAddressesRepository {
             .orderBy(desc(userAddresses.createdAt));
     }
 
-    /**
-     * Creates a new user address.
-     *
-     * @param data User address data including the user ID.
-     * @param db Database connection or transaction to use.
-     * @returns The newly created user address.
+    /*
+     * Locks the user, clears another default when this row is default, then
+     * inserts. The partial unique index is the backstop for one default.
      */
     async create(
         data: NewUserAddress,
-        db: DrizzleDbOrTx = this.db,
+        tx: DrizzleDbOrTx,
     ): Promise<UserAddress> {
-        return db.transaction(async (tx) => {
+        await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, data.userId))
+            .for('update');
+        if (data.isDefault) {
             await tx
-                .select({ id: users.id })
-                .from(users)
-                .where(eq(users.id, data.userId))
-                .for('update');
-            if (data.isDefault) {
-                await tx
-                    .update(userAddresses)
-                    .set({ isDefault: false })
-                    .where(
-                        and(
-                            eq(userAddresses.userId, data.userId),
-                            eq(userAddresses.isDefault, true),
-                        ),
-                    );
-            }
-            const [address] = await tx
-                .insert(userAddresses)
-                .values(data)
-                .returning();
-            return address;
-        });
+                .update(userAddresses)
+                .set({ isDefault: false })
+                .where(
+                    and(
+                        eq(userAddresses.userId, data.userId),
+                        eq(userAddresses.isDefault, true),
+                    ),
+                );
+        }
+        const [address] = await tx
+            .insert(userAddresses)
+            .values(data)
+            .returning();
+        return address;
     }
 }

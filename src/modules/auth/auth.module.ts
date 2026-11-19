@@ -20,14 +20,9 @@ import { TokenService } from './token.service';
 import { AuthRateLimitsRepository } from './auth-rate-limits.repository';
 import { AuthRateLimitsService } from './auth-rate-limits.service';
 
-/**
- * Provides authentication and session-management functionality.
- *
- * Integrates:
- * - Twilio OTP verification
- * - JWT access and refresh tokens
- * - User management
- * - Database-backed sessions
+/*
+ * OTP login, refresh, and logout.
+ * Sessions are database rows. Roles are loaded from user_roles, not from JWT claims.
  */
 @Module({
     imports: [

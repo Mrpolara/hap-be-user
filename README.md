@@ -186,12 +186,22 @@ the caller-owned generated key, object metadata and content signature, then
 return five-minute signed read URLs instead of storage keys. Bucket IAM/privacy
 has not been verified from this repository and must make the bucket private.
 
-Users have a `deleted_at` marker, and deleted users cannot log in or use existing
-sessions. Account-deletion orchestration and object erasure are not implemented.
-The selected policy removes ordinary access immediately and erases unneeded KYC
-after one calendar year from its last substantive verification/rental use unless
-a documented lawful hold applies. Background reads must not extend retention.
-Confirm production applicability of this policy before launch.
+`DELETE /api/v1/users/me` sets `users.deleted_at` and revokes every session in
+one transaction. Deleted users cannot verify OTP (403) or use an existing
+access token (401). The phone row stays, so the same number cannot open a
+second account while the soft-deleted row exists.
+
+KYC retention is `platform_settings.kyc_retention_years` (default 1 calendar
+year). `account_erasure_policy_confirmed` defaults to false. The erasure stub
+(`npm run erasure:accounts`) reads both columns and does not delete ciphertext,
+storage objects, or rows. It does not run a destructive erasure until that flag
+is true, and this Phase 1 stub still does not erase after the flag is set.
+Eligibility requires a soft-deleted user, an empty `users.lawful_hold_reason`,
+and a configured number of calendar years after the later of the last document
+`verified_at` and the last `active` or `completed` booking `end_time`. If
+neither substantive use exists, the clock starts at `deleted_at`. Profile and
+document reads do not write those anchors. Confirm production applicability
+before setting `account_erasure_policy_confirmed`.
 
 ## Schema review
 

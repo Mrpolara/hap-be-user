@@ -1,51 +1,61 @@
-// src/modules/users/users-addresses/users-addresses.service.ts
-
 import { Injectable } from '@nestjs/common';
 
-import type { UserAddress, NewUserAddress } from '@/database/types';
+import { DatabaseTransaction } from '@/database/database-transaction.service';
+import type { NewUserAddress, UserAddress } from '@/database/types';
 
+import type { UserAddressDto } from './dto/users-address.dto';
 import { UsersAddressesRepository } from './users-addresses.repository';
 
-/**
- * Provides business logic for managing user addresses.
- *
- * Resolves the authenticated user to a user profile before
- * performing address operations.
+/*
+ * Maps a stored address to the HTTP body. userId stays in the row and is
+ * not part of the response.
+ */
+export function toUserAddressDto(address: UserAddress): UserAddressDto {
+    return {
+        id: address.id,
+        addressLine1: address.addressLine1,
+        addressLine2: address.addressLine2,
+        city: address.city,
+        state: address.state,
+        postalCode: address.postalCode,
+        country: address.country,
+        isDefault: address.isDefault,
+        createdAt: address.createdAt,
+        updatedAt: address.updatedAt,
+    };
+}
+
+/*
+ * Address rules for the authenticated user. Ownership comes from the caller
+ * id, not from a client field. The create transaction starts here.
  */
 @Injectable()
 export class UsersAddressesService {
     constructor(
         private readonly usersAddressesRepository: UsersAddressesRepository,
+        private readonly database: DatabaseTransaction,
     ) {}
 
-    /**
-     * Retrieves all addresses belonging to the authenticated user.
-     *
-     * @param userId Authenticated user ID.
-     * @returns All addresses associated with the user.
-     * @throws NotFoundException When the user profile does not exist.
+    /*
+     * Lists the caller's addresses. This read does not write retention anchors.
      */
-    async findByUserId(userId: string): Promise<UserAddress[]> {
-        return this.usersAddressesRepository.findByUserId(userId);
+    async findByUserId(userId: string): Promise<UserAddressDto[]> {
+        const addresses =
+            await this.usersAddressesRepository.findByUserId(userId);
+        return addresses.map(toUserAddressDto);
     }
 
-    /**
-     * Creates a new address for the authenticated user.
-     *
-     * The user ID is resolved internally from the authenticated user.
-     *
-     * @param userId Authenticated user ID.
-     * @param data Address data without the user ID.
-     * @returns The newly created user address.
-     * @throws NotFoundException When the user profile does not exist.
+    /*
+     * Inserts one address for the caller. The user lock, default swap, and
+     * insert commit or roll back together.
      */
     async create(
         userId: string,
         data: Omit<NewUserAddress, 'userId'>,
-    ): Promise<UserAddress> {
-        return this.usersAddressesRepository.create({
-            ...data,
-            userId: userId,
-        });
+    ): Promise<UserAddressDto> {
+        const address = await this.database.transaction((tx) =>
+            this.usersAddressesRepository.create({ ...data, userId }, tx),
+        );
+        return toUserAddressDto(address);
     }
 }

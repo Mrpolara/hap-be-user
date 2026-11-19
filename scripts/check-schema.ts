@@ -30,7 +30,11 @@ async function main() {
         const { rows: extensions } = await pool.query<{ extname: string }>(
             `SELECT extname FROM pg_extension WHERE extname IN ('btree_gist', 'cube', 'earthdistance')`,
         );
-        assert.equal(extensions.length, 3, 'Required Postgres extensions missing');
+        assert.equal(
+            extensions.length,
+            3,
+            'Required Postgres extensions missing',
+        );
         const { rows: roles } = await pool.query<{ count: string }>(
             `SELECT count(*) FROM users u WHERE u.deleted_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id)`,
@@ -61,6 +65,7 @@ async function main() {
             'cities_country_code_check',
             'platform_settings_cancellation_fee_bps_check',
             'platform_settings_singleton_check',
+            'platform_settings_kyc_retention_years_check',
             'vehicles_seating_capacity_check',
             'vehicles_latitude_check',
             'vehicles_longitude_check',

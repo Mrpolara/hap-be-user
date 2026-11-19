@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
 
-import { ConflictError } from '@/common/exceptions/domain.exception';
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
@@ -9,6 +8,9 @@ import type {
 } from '@/database/database-drizzle.types';
 import { userDocuments, users } from '@/database/schema';
 import type { UserDocument, NewUserDocument } from '@/database/types';
+
+export type CreateUserDocumentResult =
+    { outcome: 'created'; document: UserDocument } | { outcome: 'conflict' };
 
 /*
  * Persistence for user documents.
@@ -21,14 +23,8 @@ export class UsersDocumentsRepository {
         private readonly db: DrizzleDb,
     ) {}
 
-    /**
-     * Retrieves all documents belonging to a user.
-     *
-     * Results are ordered from newest to oldest based on creation time.
-     *
-     * @param userId User profile ID.
-     * @param db Database connection or transaction to use.
-     * @returns All documents belonging to the user.
+    /*
+     * Read ordered newest first. Does not update verified_at or updated_at.
      */
     async findByUserId(
         userId: string,
@@ -64,15 +60,14 @@ export class UsersDocumentsRepository {
     }
 
     /*
-     * Inserts one document after locking the user row.
-     * Expired live rows of the same type are superseded first. A remaining live
-     * row is a conflict. The service must pass its transaction so the lock,
-     * supersede, and insert commit or roll back together.
+     * Locks the user, supersedes expired live rows, and inserts.
+     * A remaining live row is returned as outcome conflict. The service
+     * turns that into ConflictError. The caller passes the transaction.
      */
     async create(
         data: NewUserDocument,
         tx: DrizzleDbOrTx,
-    ): Promise<UserDocument> {
+    ): Promise<CreateUserDocumentResult> {
         await tx
             .select({ id: users.id })
             .from(users)
@@ -95,14 +90,11 @@ export class UsersDocumentsRepository {
             .select({ id: userDocuments.id })
             .from(userDocuments)
             .where(live);
-        if (existing)
-            throw new ConflictError(
-                'A live document of this type already exists',
-            );
+        if (existing) return { outcome: 'conflict' };
         const [document] = await tx
             .insert(userDocuments)
             .values(data)
             .returning();
-        return document;
+        return { outcome: 'created', document };
     }
 }

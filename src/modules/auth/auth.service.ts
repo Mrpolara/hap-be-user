@@ -26,15 +26,10 @@ import type {
     TokenPair,
 } from './auth.types';
 
-/**
- * Handles authentication flows and authenticated session management.
- *
- * Responsibilities include:
- * - Phone number normalization.
- * - OTP delivery and verification.
- * - Firebase authentication.
- * - JWT token generation and refresh.
- * - Session creation and revocation.
+/*
+ * Phone OTP login, refresh rotation, and logout.
+ * OTP delivery is Twilio or the non-production static code. Sessions are rows.
+ * A suspended or soft-deleted user is refused before a session is stored.
  */
 @Injectable()
 export class AuthService {
@@ -47,28 +42,15 @@ export class AuthService {
         private readonly rateLimits: AuthRateLimitsService,
     ) {}
 
-    /**
-     * Creates a SHA-256 hash of a token.
-     *
-     * Refresh tokens are stored as hashes rather than plaintext values.
-     *
-     * @param token Token to hash.
-     * @returns SHA-256 hexadecimal hash.
+    /*
+     * Refresh tokens are stored as SHA-256 hashes, not as the presented value.
      */
     private hashToken(token: string): string {
         return createHash('sha256').update(token).digest('hex');
     }
 
-    /**
-     * Normalizes and validates a phone number.
-     *
-     * The returned phone number is available in both national and
-     * E.164 formats for use by the application and external providers.
-     *
-     * @param countryCode International country calling code.
-     * @param phoneNumber National phone number.
-     * @returns Normalized phone number details.
-     * @throws ValidationError When the phone number is invalid.
+    /*
+     * Accepts only a valid number. The stored identity is E.164.
      */
     private normalizePhone(
         countryCode: string,
@@ -92,18 +74,9 @@ export class AuthService {
         };
     }
 
-    /**
-     * Creates an authenticated session for a user.
-     *
-     * Generates an access and refresh token pair, hashes the refresh token,
-     * and persists the session.
-     *
-     * When a transaction client is provided, the session is created within
-     * that transaction.
-     *
-     * @param userId User ID for the authenticated session.
-     * @param db Database client or transaction client.
-     * @returns The session ID and generated token pair.
+    /*
+     * Refuses a suspended or soft-deleted user, then stores the refresh hash
+     * in the caller's transaction.
      */
     private async createAuthenticatedSession(
         userId: string,
@@ -142,31 +115,22 @@ export class AuthService {
             refreshToken: tokenPair.refreshToken,
         };
     }
-    /**
-     * Revokes the currently authenticated session.
-     *
-     * @param sessionId Session ID to revoke.
+    /*
+     * Revokes the session id from the access token. Other sessions stay.
      */
     async logout(sessionId: string): Promise<void> {
         await this.sessionRepository.revokeSession(sessionId);
     }
 
-    /**
-     * Revokes all active sessions belonging to a user.
-     *
-     * @param userId Internal HAP user ID.
+    /*
+     * Revokes every session for the user, including the caller's.
      */
     async logoutAll(userId: string): Promise<void> {
         await this.sessionRepository.revokeAllUserSessions(userId);
     }
 
-    /**
-     * Sends a phone verification OTP.
-     *
-     * @param countryCode International country calling code.
-     * @param phoneNumber National phone number.
-     * @param channel OTP delivery channel.
-     * @throws ValidationError When the phone number is invalid.
+    /*
+     * Sends SMS OTP after the phone and IP limits. Channel is SMS only.
      */
     async sendOtp(
         countryCode: string,
@@ -179,19 +143,9 @@ export class AuthService {
         await this.twilioService.sendVerification(phone.phoneE164, channel);
     }
 
-    /**
-     * Verifies a customer's OTP and establishes an authenticated session.
-     *
-     * After successful OTP verification, the user and customer profile are
-     * created when they do not already exist. User creation, customer profile
-     * creation, and session creation are performed within a single database
-     * transaction.
-     *
-     * @param countryCode International dialing country code.
-     * @param phoneNumber Mobile number without the country code.
-     * @param code One-time password received by the customer.
-     * @returns The authenticated user, customer profile, and session tokens.
-     * @throws UnauthorizedError When the OTP is invalid or expired.
+    /*
+     * Verifies OTP, then finds or creates the user and session in one transaction.
+     * A soft-deleted phone is the existing user and is refused with 403.
      */
     async verifyOtp(
         countryCode: string,
@@ -227,15 +181,10 @@ export class AuthService {
         });
     }
 
-    /**
-     * Validates and rotates a refresh token.
-     *
-     * Refresh-token rotation ensures that the previous refresh token
-     * cannot be reused after successful rotation.
-     *
-     * @param refreshToken Current refresh token.
-     * @returns Authenticated user information and new token pair.
-     * @throws UnauthorizedError When the token or session is invalid.
+    /*
+     * Rotates the refresh hash. A reused hash revokes the session and is refused.
+     * The signing call happens before rotation so a storage failure keeps the
+     * current refresh token valid.
      */
     async refresh(refreshToken: string): Promise<AuthenticateResult> {
         let payload: RefreshTokenPayload;
@@ -260,7 +209,6 @@ export class AuthService {
 
         if (!user) throw new UnauthorizedError('User not found');
 
-        // A storage signing failure must leave the current refresh token valid.
         const userResponse = await this.usersService.toResponse(user);
         const currentRefreshTokenHash = this.hashToken(refreshToken);
 

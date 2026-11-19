@@ -13,11 +13,9 @@ import type {
     TokenPair,
 } from './auth.types';
 
-/**
- * Handles JWT access-token and refresh-token generation and validation.
- *
- * Access and refresh tokens use separate secrets and expiration
- * configurations to provide independent token lifecycles.
+/*
+ * Access and refresh tokens use separate secrets. Payloads carry sub, sid,
+ * and type only. Roles are loaded from the database on each request.
  */
 @Injectable()
 export class TokenService {
@@ -43,15 +41,8 @@ export class TokenService {
         );
     }
 
-    /**
-     * Generates a new access-token and refresh-token pair.
-     *
-     * Both tokens contain the user ID and authentication session ID,
-     * while each token is identified by its own token type.
-     *
-     * @param userId Internal HAP user ID.
-     * @param sessionId Authentication session ID.
-     * @returns Newly generated access and refresh tokens.
+    /*
+     * Issues one access token and one refresh token for the session id.
      */
     async generateTokenPair(
         userId: string,
@@ -89,13 +80,6 @@ export class TokenService {
         };
     }
 
-    /**
-     * Verifies an access token using the access-token secret.
-     *
-     * @param token JWT access token.
-     * @returns Decoded access-token payload.
-     * @throws JsonWebTokenError When the token is invalid or expired.
-     */
     async verifyAccessToken(token: string): Promise<AccessTokenPayload> {
         return this.jwtService.verifyAsync<AccessTokenPayload>(token, {
             secret: this.accessSecret,
@@ -103,13 +87,6 @@ export class TokenService {
         });
     }
 
-    /**
-     * Verifies a refresh token using the refresh-token secret.
-     *
-     * @param token JWT refresh token.
-     * @returns Decoded refresh-token payload.
-     * @throws JsonWebTokenError When the token is invalid or expired.
-     */
     async verifyRefreshToken(token: string): Promise<RefreshTokenPayload> {
         return this.jwtService.verifyAsync<RefreshTokenPayload>(token, {
             secret: this.refreshSecret,
@@ -117,14 +94,8 @@ export class TokenService {
         });
     }
 
-    /**
-     * Reads and validates a JWT secret from configuration.
-     *
-     * A minimum length of 32 characters is required for the secret.
-     *
-     * @param name Environment/configuration key containing the secret.
-     * @returns Validated JWT secret.
-     * @throws Error When the secret is missing or too short.
+    /*
+     * A short secret is a configuration failure. The response stays generic.
      */
     private getSecret(name: string): string {
         const value = this.configService.getOrThrow<string>(name).trim();

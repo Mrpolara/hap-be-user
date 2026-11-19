@@ -1,5 +1,10 @@
-// src/database/schema/users.ts
-
+/*
+ * Identity row. Phone and email stay here until a later erasure.
+ * deleted_at removes ordinary access immediately: OTP verify is refused and
+ * existing sessions stop matching. It does not erase KYC or the phone.
+ * lawful_hold_reason, when set, blocks KYC erasure eligibility. Profile and
+ * document reads must not write either column.
+ */
 import { sql } from 'drizzle-orm';
 import { userStatusEnum } from './enums';
 import {
@@ -40,6 +45,7 @@ export const users = pgTable(
         suspendedReason: varchar('suspended_reason', { length: 500 }),
         suspendedAt: timestamp('suspended_at', { withTimezone: true }),
         deletedAt: timestamp('deleted_at', { withTimezone: true }),
+        lawfulHoldReason: varchar('lawful_hold_reason', { length: 500 }),
         email: varchar('email', {
             length: 255,
         }),

@@ -5,7 +5,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { Injectable } from '@nestjs/common';
 
-import { DocumentIntegrityException } from '@/common/exceptions/domain.exception';
+import {
+    ConflictError,
+    DocumentIntegrityException,
+} from '@/common/exceptions/domain.exception';
 import { maskDocumentNumber } from '@/common/security/mask-document-number';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
 
@@ -27,12 +30,9 @@ export class UsersDocumentsService {
         private readonly database: DatabaseTransaction,
     ) {}
 
-    /**
-     * Retrieves all documents belonging to the authenticated user.
-     *
-     * @param userId Authenticated user ID.
-     * @returns All documents associated with the user.
-     * @throws NotFoundException When the user profile does not exist.
+    /*
+     * Lists the caller's documents. This read does not write verified_at,
+     * updated_at, or any other retention anchor.
      */
     async findByUserId(userId: string): Promise<UserDocumentDto[]> {
         const documents =
@@ -63,10 +63,11 @@ export class UsersDocumentsService {
         );
         /*
          * The user-row lock, expired-document supersede, and insert share one
-         * transaction. A live document of the same type rolls the insert back.
+         * transaction. A remaining live document is a service conflict, and
+         * throwing here rolls the supersede back with the insert.
          */
-        const document = await this.database.transaction((tx) =>
-            this.usersDocumentsRepository.create(
+        const document = await this.database.transaction(async (tx) => {
+            const result = await this.usersDocumentsRepository.create(
                 {
                     ...data,
                     documentNumber: data.documentNumber
@@ -75,8 +76,14 @@ export class UsersDocumentsService {
                     userId,
                 },
                 tx,
-            ),
-        );
+            );
+            if (result.outcome === 'conflict') {
+                throw new ConflictError(
+                    'A live document of this type already exists',
+                );
+            }
+            return result.document;
+        });
         return this.toResponse(document, downloadUrl);
     }
     private async toResponse(
@@ -153,7 +160,9 @@ export class UsersDocumentsService {
         }
     }
 
-    /** Decrypts a stored number and returns only its masked form. */
+    /*
+     * Decrypts a stored number and returns only its masked form.
+     */
     maskStoredNumber(value: string | null, userId: string): string | null {
         return maskDocumentNumber(this.decryptNumber(value, userId));
     }

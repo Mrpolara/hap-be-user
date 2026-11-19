@@ -1,7 +1,17 @@
 import { apiSuccess } from '@/common/http/api-envelope';
 import { CreateUserUploadRequestDto } from './dto/request/create-user-upload.request.dto';
 import { CreateUserUploadResponseDto } from './dto/response/create-user-upload.response.dto';
-import { Body, Controller, Get, Patch, Post } from '@nestjs/common';
+import { DeleteAccountResponseDto } from './dto/response/delete-account.response.dto';
+import {
+    Body,
+    Controller,
+    Delete,
+    Get,
+    HttpCode,
+    HttpStatus,
+    Patch,
+    Post,
+} from '@nestjs/common';
 import {
     ApiBearerAuth,
     ApiCreatedResponse,
@@ -54,10 +64,23 @@ export class UsersController {
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: UpdateUserProfileRequestDto,
     ): Promise<UserProfileResponseDto> {
-        await this.usersService.updateProfile(actor.userId, body);
         return apiSuccess(
             USER_RESPONSE_MESSAGES.PROFILE_UPDATED,
-            await this.usersService.getProfile(actor.userId),
+            await this.usersService.updateProfile(actor.userId, body),
+        );
+    }
+
+    /*
+     * Closes the caller's account. The service sets deleted_at and revokes
+     * sessions. The response is the closure time, not the stored user row.
+     */
+    @Delete()
+    @HttpCode(HttpStatus.OK)
+    @ApiOkResponse({ type: DeleteAccountResponseDto })
+    async deleteAccount(@CurrentUser() actor: AuthenticatedUser) {
+        return apiSuccess(
+            USER_RESPONSE_MESSAGES.ACCOUNT_DELETED,
+            await this.usersService.deleteAccount(actor.userId),
         );
     }
 }

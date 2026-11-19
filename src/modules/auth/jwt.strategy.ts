@@ -10,11 +10,10 @@ import { UnauthorizedError } from '@/common/exceptions/domain.exception';
 import type { AccessTokenPayload, AuthenticatedUser } from './auth.types';
 import { SessionRepository } from './session.repository';
 
-/**
- * Passport strategy responsible for validating JWT access tokens.
- *
- * In addition to cryptographically validating the JWT, this strategy
- * verifies that the associated database session is still active.
+/*
+ * Validates the access JWT, then loads the session and roles from the database.
+ * Role claims are not part of the token. A revoked role, revoked session, or
+ * soft-deleted user fails this request.
  */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -30,12 +29,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         });
     }
 
-    /**
-     * Validates the decoded access-token payload and its session.
-     *
-     * @param payload Decoded JWT access-token payload.
-     * @returns Authenticated user context attached to the request.
-     * @throws UnauthorizedError When the token payload or session is invalid.
+    /*
+     * sub and sid must match an active session. roles are the unrevoked
+     * user_roles rows joined for that session.
      */
     async validate(payload: AccessTokenPayload): Promise<AuthenticatedUser> {
         if (payload.type !== 'access' || !payload.sub || !payload.sid)

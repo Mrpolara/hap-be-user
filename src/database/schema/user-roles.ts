@@ -1,3 +1,9 @@
+/*
+ * Role grants. revoked_at means the role is no longer held.
+ * JWT access tokens do not carry roles. The session lookup used by RolesGuard
+ * counts a role only while revoked_at is null, so revocation applies on the
+ * next request without a new login.
+ */
 import { pgTable, uuid, timestamp, primaryKey } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { userRoleEnum } from './enums';

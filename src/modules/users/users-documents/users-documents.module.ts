@@ -1,19 +1,15 @@
-import { FirebaseModule } from '@/integrations/firebase/firebase.module';
-// src/modules/users/users-documents/users-documents.module.ts
-
 import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '@/database/database.module';
+import { FirebaseModule } from '@/integrations/firebase/firebase.module';
 
 import { UsersDocumentsController } from './users-documents.controller';
 import { UsersDocumentsRepository } from './users-documents.repository';
 import { UsersDocumentsService } from './users-documents.service';
 
-/**
- * Provides the user documents feature.
- *
- * Registers the controller, service, and repository required to
- * manage documents belonging to user profiles.
+/*
+ * Authenticated documents under /api/v1/users/me/documents.
+ * Numbers are encrypted before insert. Live-document conflicts are a service rule.
  */
 @Module({
     imports: [FirebaseModule, DatabaseModule],

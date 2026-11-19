@@ -1,5 +1,9 @@
-// src/database/schema/customer-addresses.ts
-
+/*
+ * One default address per user. The partial unique index
+ * user_addresses_user_id_is_default_idx allows many non-default rows and one
+ * is_default row. Clearing the previous default and inserting the new one
+ * share the transaction the address service opens.
+ */
 import { sql } from 'drizzle-orm';
 import {
     boolean,
