@@ -1,3 +1,9 @@
+/*
+ * One review row per booking.
+ * Discovery averages rating only when that booking is completed, the review
+ * vehicle matches the booking vehicle, and the review customer matches the
+ * booking customer. Creating or editing a review is Phase 7.
+ */
 import {
     check,
     index,

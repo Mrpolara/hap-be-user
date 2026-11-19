@@ -1,3 +1,8 @@
+/*
+ * Public vehicle discovery.
+ * DiscoveryRateLimitsGuard is registered globally so class metadata is
+ * visible to getAllAndOverride. Optional JWT stays on the controller.
+ */
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { DatabaseModule } from '@/database/database.module';

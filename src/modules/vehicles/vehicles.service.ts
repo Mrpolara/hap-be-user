@@ -10,33 +10,15 @@ import {
 import { PG_POOL } from '@/database/database.constants';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import { DiscoveryQueryDto } from './dto/discovery-query.dto';
+import {
+    toPublicVehicleView,
+    type DiscoveryVehicleRow,
+} from './public-vehicle.mapper';
 
 type DiscoverySort =
     'distance_asc' | 'price_asc' | 'price_desc' | 'newest' | 'rating_desc';
 type Cursor = { v: 1; sort: DiscoverySort; key: string | number; id: string };
-type VehicleRow = {
-    id: string;
-    owner_id: string;
-    brand: string;
-    model: string;
-    manufacturing_year: number;
-    seating_capacity: number;
-    color: string;
-    daily_rate: string;
-    security_deposit: string;
-    vehicle_type: string;
-    transmission: string;
-    fuel_type: string;
-    area: string;
-    city_id: string;
-    city_name: string;
-    city_state: string;
-    created_at: Date;
-    storage_key: string | null;
-    distance_km: number | null;
-    rating: string;
-    rating_count: string;
-};
+type VehicleRow = DiscoveryVehicleRow;
 type NormalizedQuery = {
     limit: number;
     sort: DiscoverySort;
@@ -56,23 +38,32 @@ type NormalizedQuery = {
     vehicleId?: string;
 };
 
+/*
+ * Public discovery.
+ * The pool query below is the documented raw-SQL exception: earthdistance
+ * filters and signed cursors are not expressed in Drizzle. Distance uses
+ * the stored point. The mapper publishes the coarse grid and, only for an
+ * authenticated viewer, isFavorite.
+ */
 @Injectable()
 export class VehiclesService {
     constructor(
-        // Documented discovery SQL exception: earthdistance filters and signed
-        // cursors are not expressed through the repository layer.
         @Inject(PG_POOL) private readonly pool: Pool,
         private readonly config: ConfigService,
         private readonly storage: FirebaseStorageService,
     ) {}
 
-    async list(query: DiscoveryQueryDto) {
+    /*
+     * Active vehicles for the public list.
+     * viewerUserId does not change which rows match. It only adds isFavorite.
+     */
+    async list(query: DiscoveryQueryDto, viewerUserId?: string) {
         const normalized = this.validateQuery(query);
-        const rows = await this.query(normalized);
+        const rows = await this.query(normalized, viewerUserId);
         const hasMore = rows.length > normalized.limit;
         const page = rows.slice(0, normalized.limit);
         const vehicles = await Promise.all(
-            page.map((row) => this.toResponse(row)),
+            page.map((row) => this.toResponse(row, viewerUserId)),
         );
         const last = page.at(-1);
         return {
@@ -88,15 +79,22 @@ export class VehiclesService {
         };
     }
 
-    async findOne(id: string) {
-        const rows = await this.query({
-            limit: 1,
-            sort: 'newest',
-            vehicleId: id,
-        });
+    /*
+     * One active vehicle. Draft, inactive, rejected, and vehicles whose
+     * owner is not active are not found. Favorite rules match list.
+     */
+    async findOne(id: string, viewerUserId?: string) {
+        const rows = await this.query(
+            {
+                limit: 1,
+                sort: 'newest',
+                vehicleId: id,
+            },
+            viewerUserId,
+        );
         const row = rows[0];
         if (!row) throw new NotFoundError('Vehicle not found');
-        return this.toResponse(row);
+        return this.toResponse(row, viewerUserId);
     }
 
     private validateQuery(query: DiscoveryQueryDto): NormalizedQuery {
@@ -171,7 +169,21 @@ export class VehiclesService {
         };
     }
 
-    private async query(input: NormalizedQuery): Promise<VehicleRow[]> {
+    /*
+     * earthdistance uses the stored coordinates. The selected latitude and
+     * longitude stay at full precision until the mapper coarsens them.
+     * Overlap matches bookings_no_overlap and
+     * vehicle_availability_blocks_no_overlap: half-open tstzrange, and every
+     * pending_payment, pending_owner_approval, confirmed, or active booking.
+     * payment_deadline_at does not free a row. hold_expires_at is unused.
+     * The favorites left join runs only for an authenticated viewer.
+     * The cursor predicate is applied after the filter so the signature
+     * covers the sort key the client already received.
+     */
+    private async query(
+        input: NormalizedQuery,
+        viewerUserId?: string,
+    ): Promise<VehicleRow[]> {
         const values: unknown[] = [];
         const parameter = (value: unknown) => {
             values.push(value);
@@ -221,22 +233,31 @@ export class VehiclesService {
         if (input.startAt && input.endAt) {
             const startAt = parameter(input.startAt);
             const endAt = parameter(input.endAt);
+            const window = `tstzrange(${startAt}::timestamptz, ${endAt}::timestamptz, '[)')`;
             where.push(
-                `NOT EXISTS (SELECT 1 FROM bookings b WHERE b.vehicle_id = v.id AND b.start_time < ${endAt}::timestamptz AND b.end_time > ${startAt}::timestamptz AND (b.status IN ('pending_owner_approval', 'confirmed', 'active') OR (b.status = 'pending_payment' AND b.hold_expires_at > now())))`,
-                `NOT EXISTS (SELECT 1 FROM vehicle_availability_blocks ab WHERE ab.vehicle_id = v.id AND ab.starts_at < ${endAt}::timestamptz AND ab.ends_at > ${startAt}::timestamptz)`,
+                `NOT EXISTS (SELECT 1 FROM bookings b WHERE b.vehicle_id = v.id AND b.status IN ('pending_payment', 'pending_owner_approval', 'confirmed', 'active') AND tstzrange(b.start_time, b.end_time, '[)') && ${window})`,
+                `NOT EXISTS (SELECT 1 FROM vehicle_availability_blocks ab WHERE ab.vehicle_id = v.id AND tstzrange(ab.starts_at, ab.ends_at, '[)') && ${window})`,
             );
         }
         const order = this.orderBy(input.sort);
         const cursorWhere = input.cursor
             ? this.cursorWhere(input.cursor, input.sort, parameter)
             : '';
+        const favoriteSelect = viewerUserId
+            ? '(fav.user_id IS NOT NULL) AS is_favorite'
+            : 'NULL::boolean AS is_favorite';
+        const favoriteJoin = viewerUserId
+            ? `LEFT JOIN favorites fav ON fav.vehicle_id = v.id AND fav.user_id = ${parameter(viewerUserId)}::uuid`
+            : '';
         const query = `WITH filtered AS (
             SELECT v.id, v.owner_id, v.brand, v.model, v.manufacturing_year, v.seating_capacity, v.color,
                 v.daily_rate, v.security_deposit, v.vehicle_type, v.transmission, v.fuel_type,
                 v.area, v.city_id, c.name AS city_name, c.state AS city_state, v.created_at,
+                v.latitude::text AS latitude, v.longitude::text AS longitude,
                 primary_image.storage_key, ${distance} AS distance_km,
                 COALESCE(ratings.rating, 0)::text AS rating,
-                COALESCE(ratings.rating_count, 0)::text AS rating_count
+                COALESCE(ratings.rating_count, 0)::text AS rating_count,
+                ${favoriteSelect}
             FROM vehicles v JOIN users u ON u.id = v.owner_id JOIN cities c ON c.id = v.city_id
             LEFT JOIN (
                 SELECT DISTINCT ON (vehicle_id) vehicle_id, storage_key
@@ -249,6 +270,7 @@ export class VehiclesService {
                 WHERE rb.status = 'completed' AND rb.vehicle_id = r.vehicle_id AND rb.customer_id = r.customer_id
                 GROUP BY r.vehicle_id
             ) ratings ON ratings.vehicle_id = v.id
+            ${favoriteJoin}
             WHERE ${where.join(' AND ')}
         ) SELECT * FROM filtered${cursorWhere ? ` WHERE ${cursorWhere}` : ''} ORDER BY ${order} LIMIT ${parameter(input.limit + 1)}`;
         return (await this.pool.query<VehicleRow>(query, values)).rows;
@@ -290,7 +312,13 @@ export class VehiclesService {
         }
     }
 
-    private async toResponse(row: VehicleRow) {
+    /*
+     * The signed URL addresses owners/{ownerId}/vehicles/{vehicleId}/images/.
+     * That object key contains the owner id, and a GCS v4 URL includes the
+     * key. The JSON body does not return ownerId. Changing the prefix would
+     * break owner upload checks, so the path stays until a storage migration.
+     */
+    private async toResponse(row: VehicleRow, viewerUserId?: string) {
         const imageUrl = row.storage_key
             ? await this.storage.signedVehicleRead(
                   row.owner_id,
@@ -298,30 +326,10 @@ export class VehiclesService {
                   row.storage_key,
               )
             : null;
-        return {
-            id: row.id,
-            brand: row.brand,
-            model: row.model,
-            manufacturingYear: row.manufacturing_year,
-            seatingCapacity: row.seating_capacity,
-            color: row.color,
-            vehicleType: row.vehicle_type,
-            transmission: row.transmission,
-            fuelType: row.fuel_type,
-            dailyRate: row.daily_rate,
-            securityDeposit: row.security_deposit,
-            area: row.area,
-            city: {
-                id: row.city_id,
-                name: row.city_name,
-                state: row.city_state,
-            },
+        return toPublicVehicleView(row, {
             imageUrl,
-            distanceKm: row.distance_km,
-            rating: Number(row.rating),
-            ratingCount: Number(row.rating_count),
-            createdAt: row.created_at,
-        };
+            includeFavorite: viewerUserId !== undefined,
+        });
     }
 
     private cursorKey(row: VehicleRow, sort: DiscoverySort): string | number {

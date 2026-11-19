@@ -76,6 +76,7 @@ async function main() {
             'cities_longitude_check',
             'vehicle_availability_blocks_time_check',
             'bookings_time_check',
+            'favorites_user_id_vehicle_id_pk',
         ]) {
             assert.ok(
                 constraints.some((row) => row.conname === name),
@@ -174,6 +175,15 @@ async function main() {
                 `Invalid exclusion: ${name}`,
             );
         }
+        const favoritesKey = constraints.find(
+            (row) => row.conname === 'favorites_user_id_vehicle_id_pk',
+        );
+        assert.ok(
+            favoritesKey?.contype === 'p' &&
+                favoritesKey.definition.includes('user_id') &&
+                favoritesKey.definition.includes('vehicle_id'),
+            'favorites is not unique on (user_id, vehicle_id)',
+        );
         const { rows: foreignKeys } = await pool.query<{
             source: string;
             target: string;
@@ -192,6 +202,8 @@ async function main() {
             ['user_roles', 'user_id', 'users', 'id'],
             ['owner_profiles', 'user_id', 'users', 'id'],
             ['booking_extras', 'extra_feature_id', 'master_features', 'id'],
+            ['favorites', 'user_id', 'users', 'id'],
+            ['favorites', 'vehicle_id', 'vehicles', 'id'],
         ]) {
             assert.ok(
                 foreignKeys.some(

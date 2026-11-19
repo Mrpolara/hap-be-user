@@ -2510,9 +2510,14 @@ describe('Phase 0 real Postgres security gates', () => {
             area: 'Navrangpura',
             city: { name: 'Ahmedabad' },
         });
-        expect(data.vehicles[0]).not.toHaveProperty('latitude');
-        expect(data.vehicles[0]).not.toHaveProperty('longitude');
         expect(data.vehicles[0]).not.toHaveProperty('ownerId');
+        expect(data.vehicles[0]).not.toHaveProperty('isFavorite');
+        expect(data.vehicles[0]).toMatchObject({
+            latitude: 23.02,
+            longitude: 72.57,
+            rating: 0,
+            ratingCount: 0,
+        });
         const distance = await app.inject({
             method: 'GET',
             url: '/api/v1/vehicles?lat=23.0225&lng=72.5714&radiusKm=1',
@@ -2554,6 +2559,282 @@ describe('Phase 0 real Postgres security gates', () => {
             });
             expect(fuzzed.statusCode).toBeLessThan(500);
         }
+    });
+
+    it('Phase3 detail, cursor, rating aggregate, and authenticated isFavorite', async () => {
+        const ownerId = randomUUID();
+        const cityId = randomUUID();
+        const activeId = randomUUID();
+        const draftId = randomUUID();
+        const inactiveId = randomUUID();
+        const imageId = randomUUID();
+        await pool.query(
+            "INSERT INTO users (id, status) VALUES ($1, 'active')",
+            [ownerId],
+        );
+        await pool.query(
+            "INSERT INTO owner_profiles (user_id, display_name) VALUES ($1, 'Owner')",
+            [ownerId],
+        );
+        await pool.query(
+            "INSERT INTO cities (id, name, state, slug, latitude, longitude) VALUES ($1, 'Ahmedabad', 'Gujarat', 'phase3-city', 23.022505, 72.571449)",
+            [cityId],
+        );
+        await pool.query(
+            `INSERT INTO vehicles (id, owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, vehicle_type, transmission, fuel_type, area, city_id, latitude, longitude, created_at)
+             VALUES
+             ($1, $2, 'Hero', 'Splendor', 'GJ01P30001', 2024, 2, 'active', 'Red', 100, 'bike', 'manual', 'petrol', 'Navrangpura', $3, 23.022505, 72.571449, TIMESTAMPTZ '2026-01-01T00:00:00Z'),
+             ($4, $2, 'Honda', 'Activa', 'GJ01P30002', 2024, 2, 'draft', 'Blue', 200, 'moped', 'automatic', 'petrol', 'Navrangpura', $3, NULL, NULL, TIMESTAMPTZ '2026-01-02T00:00:00Z'),
+             ($5, $2, 'Tata', 'Nexon', 'GJ01P30003', 2024, 5, 'inactive', 'White', 300, 'car', 'automatic', 'electric', 'Navrangpura', $3, 23.022505, 72.571449, TIMESTAMPTZ '2026-01-03T00:00:00Z')`,
+            [activeId, ownerId, cityId, draftId, inactiveId],
+        );
+        const secondId = randomUUID();
+        const thirdId = randomUUID();
+        await pool.query(
+            `INSERT INTO vehicles (id, owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, vehicle_type, transmission, fuel_type, area, city_id, latitude, longitude, created_at)
+             VALUES
+             ($1, $2, 'Hero', 'Page', 'GJ01P30004', 2024, 2, 'active', 'Red', 200, 'bike', 'manual', 'petrol', 'Navrangpura', $3, 23.03, 72.57, TIMESTAMPTZ '2026-01-04T00:00:00Z'),
+             ($4, $2, 'Hero', 'Last', 'GJ01P30005', 2024, 2, 'active', 'Red', 300, 'bike', 'manual', 'petrol', 'Navrangpura', $3, 23.03, 72.57, TIMESTAMPTZ '2026-01-05T00:00:00Z')`,
+            [secondId, ownerId, cityId, thirdId],
+        );
+        await pool.query(
+            `INSERT INTO vehicle_images (id, vehicle_id, storage_key, sort_order, is_primary)
+             VALUES ($1, $2, $3, 0, true)`,
+            [
+                imageId,
+                activeId,
+                `uat/owners/${ownerId}/vehicles/${activeId}/images/${imageId}`,
+            ],
+        );
+        const customer = body(
+            await app.inject({
+                method: 'POST',
+                url: '/api/v1/auth/verify-otp',
+                payload: {
+                    countryCode: '+91',
+                    phoneNumber: '9811111111',
+                    code: '111111',
+                },
+            }),
+        ).data;
+        const other = body(
+            await app.inject({
+                method: 'POST',
+                url: '/api/v1/auth/verify-otp',
+                payload: {
+                    countryCode: '+91',
+                    phoneNumber: '9822222222',
+                    code: '222222',
+                },
+            }),
+        ).data;
+        const completedId = randomUUID();
+        const ignoredId = randomUUID();
+        await pool.query(
+            `INSERT INTO bookings (id, customer_id, vehicle_id, start_time, end_time, total_amount, rental_amount, extras_amount, tax_amount, deposit_amount, status)
+             VALUES
+             ($1, $2, $3, TIMESTAMPTZ '2026-01-01T00:00:00Z', TIMESTAMPTZ '2026-01-03T00:00:00Z', 100, 100, 0, 0, 0, 'completed'),
+             ($4, $2, $3, TIMESTAMPTZ '2026-02-01T00:00:00Z', TIMESTAMPTZ '2026-02-03T00:00:00Z', 100, 100, 0, 0, 0, 'confirmed')`,
+            [completedId, customer.user.id, activeId, ignoredId],
+        );
+        await pool.query(
+            `INSERT INTO vehicle_reviews (booking_id, vehicle_id, customer_id, rating)
+             VALUES ($1, $2, $3, 4), ($4, $2, $3, 1)`,
+            [completedId, activeId, customer.user.id, ignoredId],
+        );
+        await pool.query(
+            'INSERT INTO favorites (user_id, vehicle_id) VALUES ($1, $2)',
+            [customer.user.id, activeId],
+        );
+
+        for (const id of [draftId, inactiveId, randomUUID()]) {
+            expect(
+                (
+                    await app.inject({
+                        method: 'GET',
+                        url: `/api/v1/vehicles/${id}`,
+                    })
+                ).statusCode,
+            ).toBe(404);
+        }
+        const detail = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles/${activeId}`,
+        });
+        expect(detail.statusCode).toBe(200);
+        const detailBody = detail.json<{
+            data: Record<string, unknown>;
+        }>().data;
+        expect(detailBody).toMatchObject({
+            id: activeId,
+            latitude: 23.02,
+            longitude: 72.57,
+            rating: 4,
+            ratingCount: 1,
+            imageUrl: 'https://storage.example.com/signed',
+        });
+        expect(detailBody).not.toHaveProperty('isFavorite');
+        expect(JSON.stringify(detailBody)).not.toContain(ownerId);
+        expect(detailBody.latitude).not.toBe(23.022505);
+
+        const anonymous = await app.inject({
+            method: 'GET',
+            url: '/api/v1/vehicles?lat=23.022505&lng=72.571449&radiusKm=1',
+        });
+        expect(anonymous.statusCode).toBe(200);
+        const located = anonymous
+            .json<{
+                data: { vehicles: Array<{ id: string; distanceKm: number }> };
+            }>()
+            .data.vehicles.find((vehicle) => vehicle.id === activeId);
+        expect(located?.distanceKm).toBeCloseTo(0, 5);
+        expect(located).not.toHaveProperty('isFavorite');
+
+        const favorite = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles/${activeId}`,
+            headers: bearer(customer.accessToken),
+        });
+        expect(
+            favorite.json<{ data: { isFavorite: boolean } }>().data.isFavorite,
+        ).toBe(true);
+        const notFavorite = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles/${activeId}`,
+            headers: bearer(other.accessToken),
+        });
+        expect(
+            notFavorite.json<{ data: { isFavorite: boolean } }>().data
+                .isFavorite,
+        ).toBe(false);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/vehicles',
+                    headers: { authorization: 'Bearer not-a-token' },
+                })
+            ).statusCode,
+        ).toBe(401);
+
+        const seen: string[] = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 3; page++) {
+            const url = new URL('http://localhost/api/v1/vehicles');
+            url.searchParams.set('cityId', cityId);
+            url.searchParams.set('sort', 'price_asc');
+            url.searchParams.set('limit', '1');
+            if (cursor) url.searchParams.set('cursor', cursor);
+            const response = await app.inject({
+                method: 'GET',
+                url: `${url.pathname}${url.search}`,
+            });
+            expect(response.statusCode).toBe(200);
+            const data = response.json<{
+                data: {
+                    vehicles: Array<{ id: string }>;
+                    nextCursor: string | null;
+                };
+            }>().data;
+            expect(data.vehicles).toHaveLength(1);
+            seen.push(data.vehicles[0].id);
+            cursor = data.nextCursor;
+            expect(cursor === null).toBe(page === 2);
+        }
+        expect(seen).toEqual([activeId, secondId, thirdId]);
+    });
+
+    it('Phase3 date window follows bookings_no_overlap, including past-deadline pending_payment', async () => {
+        const ownerId = randomUUID();
+        const customerId = randomUUID();
+        const cityId = randomUUID();
+        const heldId = randomUUID();
+        const adjacentId = randomUUID();
+        const cancelledId = randomUUID();
+        const blockedId = randomUUID();
+        const openBlockId = randomUUID();
+        await pool.query(
+            "INSERT INTO users (id, status) VALUES ($1, 'active'), ($2, 'active')",
+            [ownerId, customerId],
+        );
+        await pool.query(
+            "INSERT INTO owner_profiles (user_id, display_name) VALUES ($1, 'Owner')",
+            [ownerId],
+        );
+        await pool.query(
+            "INSERT INTO cities (id, name, state, slug, latitude, longitude) VALUES ($1, 'Surat', 'Gujarat', 'phase3-window', 21.1702, 72.8311)",
+            [cityId],
+        );
+        const searchStart = new Date(Date.now() + 3 * 86_400_000);
+        const searchEnd = new Date(searchStart.getTime() + 2 * 86_400_000);
+        const insertVehicle = async (id: string, plate: string) => {
+            await pool.query(
+                `INSERT INTO vehicles (id, owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, vehicle_type, transmission, fuel_type, area, city_id, latitude, longitude)
+                 VALUES ($1, $2, 'HAP', 'Window', $3, 2024, 2, 'active', 'Black', 100, 'bike', 'manual', 'petrol', 'Adajan', $4, 21.1702, 72.8311)`,
+                [id, ownerId, plate, cityId],
+            );
+        };
+        await insertVehicle(heldId, 'GJ01W00001');
+        await insertVehicle(adjacentId, 'GJ01W00002');
+        await insertVehicle(cancelledId, 'GJ01W00003');
+        await insertVehicle(blockedId, 'GJ01W00004');
+        await insertVehicle(openBlockId, 'GJ01W00005');
+        const insertBooking = async (
+            vehicleId: string,
+            status: string,
+            start: Date,
+            end: Date,
+        ) => {
+            await pool.query(
+                `INSERT INTO bookings (customer_id, vehicle_id, start_time, end_time, total_amount, rental_amount, extras_amount, tax_amount, deposit_amount, status, payment_deadline_at, hold_expires_at)
+                 VALUES ($1, $2, $3, $4, 100, 100, 0, 0, 0, $5, now() - interval '1 hour', NULL)`,
+                [customerId, vehicleId, start, end, status],
+            );
+        };
+        await insertBooking(
+            heldId,
+            'pending_payment',
+            new Date(searchStart.getTime() - 3_600_000),
+            searchEnd,
+        );
+        await insertBooking(
+            adjacentId,
+            'pending_payment',
+            new Date(searchStart.getTime() - 2 * 86_400_000),
+            searchStart,
+        );
+        await insertBooking(cancelledId, 'cancelled', searchStart, searchEnd);
+        await pool.query(
+            `INSERT INTO vehicle_availability_blocks (vehicle_id, starts_at, ends_at, created_by)
+             VALUES ($1, $2, $3, $4), ($5, $6, $7, $4)`,
+            [
+                blockedId,
+                searchStart,
+                searchEnd,
+                ownerId,
+                openBlockId,
+                new Date(searchStart.getTime() - 2 * 86_400_000),
+                searchStart,
+            ],
+        );
+        const url = new URL('http://localhost/api/v1/vehicles');
+        url.searchParams.set('cityId', cityId);
+        url.searchParams.set('startAt', searchStart.toISOString());
+        url.searchParams.set('endAt', searchEnd.toISOString());
+        url.searchParams.set('limit', '50');
+        const response = await app.inject({
+            method: 'GET',
+            url: `${url.pathname}${url.search}`,
+        });
+        expect(response.statusCode).toBe(200);
+        const ids = response
+            .json<{ data: { vehicles: Array<{ id: string }> } }>()
+            .data.vehicles.map((vehicle) => vehicle.id);
+        expect(ids).not.toContain(heldId);
+        expect(ids).not.toContain(blockedId);
+        expect(ids).toEqual(
+            expect.arrayContaining([adjacentId, cancelledId, openBlockId]),
+        );
     });
 });
 

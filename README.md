@@ -99,7 +99,21 @@ origins. Set `TRUST_PROXY` to the actual trusted proxy IPs/CIDRs when deployed
 behind a proxy; the default is `false`. Wildcards and trust-all are rejected.
 Swagger is available at `/api/docs` outside production and disabled in production.
 All application routes require authentication except OTP send/verify, refresh,
-and health routes. Firebase authentication now also requires a HAP bearer token
+health, and public vehicle discovery (`GET /api/v1/vehicles` and
+`GET /api/v1/vehicles/:id`). A bearer token on discovery is optional. When it
+is valid, each vehicle includes `isFavorite`. Anonymous responses include
+`rating` and `ratingCount` and omit favorite fields. An invalid bearer token
+is rejected. Public `latitude` and `longitude` are rounded half away from zero
+to 2 decimal places (a 0.01 degree grid, about 1.1 km). Owner and admin vehicle
+reads keep the stored `numeric(9,6)` coordinates. `distanceKm` still uses
+`earth_distance` on the stored point. A date filter hides a vehicle when a
+booking or availability block overlaps that window under the same half-open
+`tstzrange` rule as `bookings_no_overlap`. `pending_payment` keeps the vehicle
+occupied until its status changes. `payment_deadline_at` and `hold_expires_at`
+do not free it. Signed image URLs address the existing object key
+`owners/{ownerId}/vehicles/{vehicleId}/images/{object}`. The JSON body does
+not return `ownerId`. That key layout stays because owner uploads check the
+prefix. Firebase authentication now also requires a HAP bearer token
 and a Firebase token with a verified email; its final sign-in design is pending.
 
 Verify-OTP returns `data.user`, `roles`, `isNewUser`, `isOnboarded`, `accessToken`

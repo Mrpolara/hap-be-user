@@ -21,6 +21,7 @@ export * from './user-documents';
 export * from './cities';
 export * from './vehicle-availability-blocks';
 export * from './vehicle-reviews';
+export * from './favorites';
 export * from './booking-extras';
 export * from './audit-logs';
 export * from './tax-rules';
