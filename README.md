@@ -326,8 +326,10 @@ The default fixture connection uses user `vaidik`, socket `/tmp`, port `55432`;
 set `TEST_DATABASE_URL` for another local installation. External Twilio and
 Firebase clients are mocked; SQL, guards, services and HTTP handling are real.
 
-Later phases are accepted only when this gate is green. It is also the
-`hap-be acceptance` GitHub workflow.
+Later phases are accepted only when this gate is green on
+`hap_phase0_test`. This repository does not currently ship a GitHub Actions
+workflow under `.github/workflows`; run the commands below locally or wire them
+into CI when ready.
 
 ```sh
 npm run build
@@ -339,3 +341,63 @@ npm run test:acceptance
 The test scripts enable Jest's VM modules for the installed ESM dependencies.
 The temporary local server is outside Docker; production Firebase bucket IAM,
 proxy topology and database grants require separate verification.
+
+## Load and conflict harnesses
+
+These scripts boot a Nest test instance against `DATABASE_URL`. They are
+development benchmarks, not production proof.
+
+| Command | Purpose |
+|---|---|
+| `npm run seed:discovery-perf` | **Destructive.** `TRUNCATE`s catalog tables and inserts 50,000 active vehicles. Use only on a disposable database. |
+| `npm run test:discovery-perf` | Concurrent anonymous discovery requests; prints `p95Ms`, `maxMs`, and `sloMet` against `DISCOVERY_LOAD_P95_SLO_MS` (default 750). |
+| `npm run test:booking-conflict-perf` | Concurrent overlapping `POST /api/v1/bookings` on one vehicle; expects one hold and the rest `409`. Requires `STATIC_OTP_ENABLED=true`. |
+
+Optional tuning env vars are documented in `.env.example`. When `.env` is
+incomplete, the harness scripts backfill only missing secrets via
+`scripts/benchmark-env.bootstrap.ts`; prefer a full `.env` for realistic runs.
+
+## Payment webhook runbook
+
+`POST /api/v1/payments/razorpay/webhook` is public. The handler verifies
+`x-razorpay-signature` over the raw body with `RAZORPAY_WEBHOOK_SECRET` before
+any booking write. Wrong signatures return 401. Replayed `payment.captured`
+events for the same provider payment id are idempotent: the booking stays
+`confirmed` and payment rows are not duplicated. Acceptance tests in
+`test/app.e2e-spec.ts` cover signature failure, amount mismatch, and capture
+replay.
+
+## Environment configuration matrix
+
+Validated in `src/config/env.validation.ts`. Required means the process refuses
+to boot when the value is missing or invalid.
+
+| Variable | Required | Default | development | test | production |
+|---|---|---|---|---|---|
+| `NODE_ENV` | no | `development` | `development` | `test` (e2e setup) | `production` |
+| `PORT` | no | `3000` | local port | n/a (inject) | ingress port |
+| `APP_HOST` | no | `0.0.0.0` | `0.0.0.0` | `0.0.0.0` | `0.0.0.0` |
+| `LOG_LEVEL` | no | `info` | `info`/`debug` | `silent` in e2e | `info` |
+| `DATABASE_URL` | **yes** | — | `hap_development` role | `hap_phase0_test` only | least-privilege runtime role |
+| `MIGRATION_DATABASE_URL` | no | falls back to `DATABASE_URL` | migrator role | e2e uses same as test DB | release job only |
+| `JWT_ACCESS_SECRET` | **yes** | — | ≥32 random chars | test fixtures | unique secret |
+| `JWT_REFRESH_SECRET` | **yes** | — | ≥32 random chars | test fixtures | unique secret |
+| `AUTH_RATE_LIMIT_SECRET` | **yes** | — | ≥32 shared across replicas | test fixtures | shared across replicas |
+| `JWT_ACCESS_TTL_SECONDS` | no | `900` | ok | ok | tune per security policy |
+| `JWT_REFRESH_TTL_SECONDS` | no | `2592000` | ok | ok | ok |
+| `DOCUMENT_ENCRYPTION_KEY` | **yes** | — | 64 hex, stable | test constant | stable, backed up |
+| `DISCOVERY_DEFAULT_RADIUS_KM` | no | `25` | ≤ `MAX` | ok | ok |
+| `DISCOVERY_MAX_RADIUS_KM` | no | `100` | ok | ok | ok |
+| `DISCOVERY_MAX_AVAILABILITY_DAYS` | no | `31` | ok | ok | ok |
+| `STATIC_OTP_ENABLED` | no | `false` | may be `true` | `true` in e2e | **must be false** |
+| `CORS_ORIGINS` | no | empty | exact dev origins | test origin | exact prod origins |
+| `TRUST_PROXY` | no | `false` | `false` or CIDRs | `false` | real proxy CIDRs only |
+| `PROMETHEUS_ENABLED` | no | `false` | usually `false` | `false` | `true` only when scraped |
+| `PROMETHEUS_PORT` | no | `9464` | ok when enabled | n/a | internal bind |
+| `FIREBASE_*` | **yes** | — | test project | mocked in e2e | production bucket |
+| `TWILIO_*` | **yes** | — | dev project | mocked in e2e | live Verify |
+| `RAZORPAY_KEY_ID` | **yes** | — | `rzp_test_*` | test key | `rzp_live_*` |
+| `RAZORPAY_KEY_SECRET` | **yes** | — | server only | test secret | server only |
+| `RAZORPAY_WEBHOOK_SECRET` | **yes** | — | server only | test secret | live webhook secret |
+
+Swagger is served at `/api/docs` only when `NODE_ENV !== production`.

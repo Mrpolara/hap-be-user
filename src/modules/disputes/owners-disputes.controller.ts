@@ -14,6 +14,7 @@ import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
 import { DisputesService } from './disputes.service';
+import { DisputeOpenedResponseDto } from './dto/dispute-swagger.response.dto';
 import { OpenDisputeRequestDto } from './dto/open-dispute.request.dto';
 import { DISPUTE_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -32,7 +33,7 @@ export class OwnersDisputesController {
 
     @Post(':id/disputes')
     @HttpCode(201)
-    @ApiCreatedResponse()
+    @ApiCreatedResponse({ type: DisputeOpenedResponseDto })
     async open(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,

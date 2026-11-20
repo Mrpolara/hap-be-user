@@ -5,6 +5,7 @@ import type { FastifyRequest } from 'fastify';
 
 import { Public } from '@/modules/auth/decorators/public.decorator';
 
+import { PaymentWebhookOkResponseDto } from './dto/payment-swagger.response.dto';
 import { PaymentsService } from './payments.service';
 import { PAYMENT_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -20,7 +21,7 @@ export class PaymentsWebhookController {
     @Public()
     @Post('razorpay/webhook')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: PaymentWebhookOkResponseDto })
     async webhook(@Req() request: FastifyRequest) {
         const header = request.headers['x-razorpay-signature'];
         const signature = Array.isArray(header) ? header[0] : header;

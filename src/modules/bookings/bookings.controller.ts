@@ -22,6 +22,10 @@ import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { BookingsService } from './bookings.service';
 import { CancelBookingRequestDto } from './dto/cancel-booking.request.dto';
 import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
+import {
+    BookingListOkResponseDto,
+    BookingOkResponseDto,
+} from './dto/response/booking-swagger.response.dto';
 import { BOOKING_RESPONSE_MESSAGES } from './response-messages.constants';
 
 /*
@@ -37,7 +41,7 @@ export class BookingsController {
 
     @Post()
     @HttpCode(201)
-    @ApiCreatedResponse()
+    @ApiCreatedResponse({ type: BookingOkResponseDto })
     async create(
         @CurrentUser() actor: AuthenticatedUser,
         @Headers('idempotency-key') idempotencyKey: string | undefined,
@@ -54,7 +58,7 @@ export class BookingsController {
     }
 
     @Get()
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingListOkResponseDto })
     async list(@CurrentUser() actor: AuthenticatedUser) {
         return apiSuccess(
             BOOKING_RESPONSE_MESSAGES.LIST,
@@ -63,7 +67,7 @@ export class BookingsController {
     }
 
     @Get(':id')
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async get(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
@@ -80,7 +84,7 @@ export class BookingsController {
      */
     @Post(':id/cancel')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async cancel(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
@@ -98,7 +102,7 @@ export class BookingsController {
      */
     @Post(':id/check-in')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async checkIn(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,

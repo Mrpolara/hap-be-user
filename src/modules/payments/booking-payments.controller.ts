@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 
 import { CreatePaymentOrderRequestDto } from './dto/create-payment-order.request.dto';
+import { PaymentOrderCreatedResponseDto } from './dto/payment-swagger.response.dto';
 import { PaymentsService } from './payments.service';
 import { PAYMENT_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -30,7 +31,7 @@ export class BookingPaymentsController {
 
     @Post(':id/payment-orders')
     @HttpCode(201)
-    @ApiCreatedResponse()
+    @ApiCreatedResponse({ type: PaymentOrderCreatedResponseDto })
     async createOrder(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,

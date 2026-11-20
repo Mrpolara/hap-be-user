@@ -13,6 +13,10 @@ import { Public } from '@/modules/auth/decorators/public.decorator';
 import { DiscoveryRateLimited } from './decorators/discovery-rate-limited.decorator';
 import { DiscoveryViewer } from './decorators/discovery-viewer.decorator';
 import { DiscoveryQueryDto } from './dto/discovery-query.dto';
+import {
+    DiscoveryListOkResponseDto,
+    DiscoveryOneOkResponseDto,
+} from './dto/discovery-swagger.response.dto';
 import { OptionalJwtAuthGuard } from './guards/optional-jwt-auth.guard';
 import { VehiclesService } from './vehicles.service';
 
@@ -36,7 +40,7 @@ export class VehiclesController {
      */
     @Get()
     @ApiOperation({ summary: 'Discover active vehicles' })
-    @ApiOkResponse()
+    @ApiOkResponse({ type: DiscoveryListOkResponseDto })
     async list(
         @Query() query: DiscoveryQueryDto,
         @DiscoveryViewer() viewer?: { userId: string },
@@ -53,7 +57,7 @@ export class VehiclesController {
      */
     @Get(':id')
     @ApiOperation({ summary: 'Get an active vehicle' })
-    @ApiOkResponse()
+    @ApiOkResponse({ type: DiscoveryOneOkResponseDto })
     async get(
         @Param('id', new ParseUUIDPipe()) id: string,
         @DiscoveryViewer() viewer?: { userId: string },

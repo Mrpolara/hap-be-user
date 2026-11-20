@@ -12,6 +12,7 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
+import { ReviewHiddenResponseDto } from './dto/review-swagger.response.dto';
 import { ReviewsService } from './reviews.service';
 import { REVIEW_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -29,7 +30,7 @@ export class AdminReviewsController {
 
     @Post(':id/hide')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: ReviewHiddenResponseDto })
     async hide(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,

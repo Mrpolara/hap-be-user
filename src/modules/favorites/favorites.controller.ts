@@ -20,6 +20,11 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 
 import { AddFavoriteRequestDto } from './dto/add-favorite.request.dto';
+import {
+    FavoriteCreatedResponseDto,
+    FavoriteListOkResponseDto,
+    FavoriteRemovedResponseDto,
+} from './dto/favorite-swagger.response.dto';
 import { FavoritesService } from './favorites.service';
 import { FAVORITE_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -34,7 +39,7 @@ export class FavoritesController {
     constructor(private readonly favorites: FavoritesService) {}
 
     @Get()
-    @ApiOkResponse()
+    @ApiOkResponse({ type: FavoriteListOkResponseDto })
     async list(@CurrentUser() actor: AuthenticatedUser) {
         return apiSuccess(
             FAVORITE_RESPONSE_MESSAGES.LIST,
@@ -44,7 +49,7 @@ export class FavoritesController {
 
     @Post()
     @HttpCode(201)
-    @ApiCreatedResponse()
+    @ApiCreatedResponse({ type: FavoriteCreatedResponseDto })
     async add(
         @CurrentUser() actor: AuthenticatedUser,
         @Body() body: AddFavoriteRequestDto,
@@ -57,7 +62,7 @@ export class FavoritesController {
 
     @Delete(':vehicleId')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: FavoriteRemovedResponseDto })
     async remove(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('vehicleId', new ParseUUIDPipe()) vehicleId: string,

@@ -19,6 +19,10 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 
 import { CreateReviewRequestDto } from './dto/create-review.request.dto';
+import {
+    ReviewCreatedResponseDto,
+    ReviewUpdatedResponseDto,
+} from './dto/review-swagger.response.dto';
 import { UpdateReviewRequestDto } from './dto/update-review.request.dto';
 import { ReviewsService } from './reviews.service';
 import { REVIEW_RESPONSE_MESSAGES } from './response-messages.constants';
@@ -35,7 +39,7 @@ export class BookingReviewsController {
 
     @Post(':bookingId/review')
     @HttpCode(201)
-    @ApiCreatedResponse()
+    @ApiCreatedResponse({ type: ReviewCreatedResponseDto })
     async create(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
@@ -49,7 +53,7 @@ export class BookingReviewsController {
 
     @Patch(':bookingId/review')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: ReviewUpdatedResponseDto })
     async update(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('bookingId', new ParseUUIDPipe()) bookingId: string,

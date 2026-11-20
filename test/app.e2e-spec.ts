@@ -4889,6 +4889,85 @@ describe('Phase 0 real Postgres security gates', () => {
         ).toMatchObject({ rating: 5, ratingCount: 1 });
         fetchMock.mockRestore();
     }, 30000);
+
+    it('Phase8 BOLA returns not found for another customer booking get and list', async () => {
+        const { customer, vehicleId } = await phase4Fixture();
+        const stranger = await loginPhone('9876543287');
+        const window = futureWindow(220);
+        const created = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase8-bola',
+        );
+        expect(created.statusCode).toBe(201);
+        const bookingId = created.json<{ data: { id: string } }>().data.id;
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/bookings/${bookingId}`,
+                    headers: bearer(stranger.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+        const list = await app.inject({
+            method: 'GET',
+            url: '/api/v1/bookings',
+            headers: bearer(stranger.accessToken),
+        });
+        expect(list.statusCode).toBe(200);
+        const ids = list
+            .json<{ data: Array<{ id: string }> }>()
+            .data.map((row) => row.id);
+        expect(ids).not.toContain(bookingId);
+    });
+
+    it('Phase8 OpenAPI documents hardened route envelopes', async () => {
+        const { DocumentBuilder, SwaggerModule } =
+            await import('@nestjs/swagger');
+        const document = SwaggerModule.createDocument(
+            app,
+            new DocumentBuilder().setVersion('1.0').addBearerAuth().build(),
+        );
+        const requiredPaths = [
+            '/api/v1/bookings',
+            '/api/v1/bookings/{id}',
+            '/api/v1/favorites',
+            '/api/v1/vehicles',
+            '/api/v1/vehicles/{id}',
+            '/api/v1/bookings/{id}/payment-orders',
+            '/api/v1/payments/razorpay/webhook',
+            '/api/v1/bookings/{bookingId}/review',
+            '/api/v1/owners/bookings/{id}/disputes',
+            '/api/v1/admin/disputes/{id}/resolve',
+        ];
+        for (const path of requiredPaths) {
+            expect(document.paths[path]).toBeDefined();
+        }
+        const schemas: Record<string, unknown> =
+            document.components?.schemas ?? {};
+        for (const name of [
+            'BookingOkResponseDto',
+            'BookingViewDto',
+            'DiscoveryListOkResponseDto',
+            'PaymentWebhookOkResponseDto',
+        ]) {
+            expect(schemas[name]).toBeDefined();
+        }
+        const bookingOk = schemas.BookingOkResponseDto as {
+            properties?: Record<
+                string,
+                { type?: string; $ref?: string } | undefined
+            >;
+        };
+        expect(bookingOk.properties?.success?.type).toBe('boolean');
+        expect(bookingOk.properties?.message?.type).toBe('string');
+        expect(bookingOk.properties?.data?.$ref).toBe(
+            '#/components/schemas/BookingViewDto',
+        );
+    });
 });
 
 describe('HAP-002/HAP-020 production boot', () => {

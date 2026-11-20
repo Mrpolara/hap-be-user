@@ -1,3 +1,8 @@
+/*
+ * Discovery benchmark seed. TRUNCATEs catalog tables and inserts COUNT active
+ * vehicles around Ahmedabad. Never aim this script at production or shared
+ * development data. Use a disposable database and a migration-capable role.
+ */
 import { Pool } from 'pg';
 
 const COUNT = 50_000;

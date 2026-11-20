@@ -14,6 +14,7 @@ import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
 import { DisputesService } from './disputes.service';
+import { DisputeResolvedResponseDto } from './dto/dispute-swagger.response.dto';
 import { ResolveDisputeRequestDto } from './dto/resolve-dispute.request.dto';
 import { DISPUTE_RESPONSE_MESSAGES } from './response-messages.constants';
 
@@ -31,7 +32,7 @@ export class AdminDisputesController {
 
     @Post(':id/resolve')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: DisputeResolvedResponseDto })
     async resolve(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,

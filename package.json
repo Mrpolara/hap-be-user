@@ -31,6 +31,7 @@
         "seed:admin": "node --env-file-if-exists=.env dist/scripts/seed-admin.js",
         "seed:discovery-perf": "node --env-file-if-exists=.env dist/scripts/seed-discovery-performance.js",
         "test:discovery-perf": "node --env-file-if-exists=.env dist/scripts/discovery-load-test.js",
+        "test:booking-conflict-perf": "node --env-file-if-exists=.env dist/scripts/booking-conflict-load-test.js",
         "expire:booking-holds": "node --env-file-if-exists=.env dist/scripts/expire-booking-holds.js",
         "jobs:no-show": "node --env-file-if-exists=.env dist/scripts/transition-no-shows.js",
         "jobs:release-deposits": "node --env-file-if-exists=.env dist/scripts/release-deposits.js",

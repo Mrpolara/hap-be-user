@@ -16,6 +16,10 @@ import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
 import { BookingsService } from './bookings.service';
 import { CompleteBookingRequestDto } from './dto/complete-booking.request.dto';
+import {
+    BookingListOkResponseDto,
+    BookingOkResponseDto,
+} from './dto/response/booking-swagger.response.dto';
 import { BOOKING_RESPONSE_MESSAGES } from './response-messages.constants';
 
 /*
@@ -32,7 +36,7 @@ export class OwnersBookingsController {
     constructor(private readonly bookingsService: BookingsService) {}
 
     @Get()
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingListOkResponseDto })
     async list(@CurrentUser() actor: AuthenticatedUser) {
         return apiSuccess(
             BOOKING_RESPONSE_MESSAGES.OWNER_LIST,
@@ -42,7 +46,7 @@ export class OwnersBookingsController {
 
     @Post(':id/approve')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async approve(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
@@ -55,7 +59,7 @@ export class OwnersBookingsController {
 
     @Post(':id/reject')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async reject(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
@@ -72,7 +76,7 @@ export class OwnersBookingsController {
      */
     @Post(':id/complete')
     @HttpCode(200)
-    @ApiOkResponse()
+    @ApiOkResponse({ type: BookingOkResponseDto })
     async complete(
         @CurrentUser() actor: AuthenticatedUser,
         @Param('id', new ParseUUIDPipe()) id: string,
