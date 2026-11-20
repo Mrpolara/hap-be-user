@@ -1,3 +1,10 @@
+/*
+ * Country tax rates. Booking create copies the active fraction onto
+ * tax_rate_snapshot and tax_amount. Payment capture and refunds use that
+ * booking snapshot and do not read this table again, so a later rate change
+ * cannot reprice a booking. India v1 is 18% (0.1800). rate is a fraction
+ * in [0, 1], not a percent.
+ */
 import {
     check,
     index,

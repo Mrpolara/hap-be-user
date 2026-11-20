@@ -50,7 +50,20 @@ export type LockedVehicle = {
 export type BookingWithVehicle = {
     booking: Booking;
     vehicle: BookingVehicleSummary;
+    amountCharged: string;
 };
+
+/*
+ * Captured total for the booking view. paid_at is set only by capture and
+ * is not cleared by a refund. Rows without a capture contribute 0.00.
+ */
+const amountCharged = sql<string>`coalesce((
+    select amount::text from payments
+    where booking_id = ${bookings.id}
+      and paid_at is not null
+    order by paid_at desc
+    limit 1
+), '0.00')`.as('amount_charged');
 
 const vehicleSummary = {
     id: vehicles.id,
@@ -69,7 +82,11 @@ export class BookingsRepository {
      */
     listForCustomer(customerId: string): Promise<BookingWithVehicle[]> {
         return this.db
-            .select({ booking: bookings, vehicle: vehicleSummary })
+            .select({
+                booking: bookings,
+                vehicle: vehicleSummary,
+                amountCharged,
+            })
             .from(bookings)
             .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
             .where(eq(bookings.customerId, customerId))
@@ -82,7 +99,11 @@ export class BookingsRepository {
      */
     listForOwner(ownerId: string): Promise<BookingWithVehicle[]> {
         return this.db
-            .select({ booking: bookings, vehicle: vehicleSummary })
+            .select({
+                booking: bookings,
+                vehicle: vehicleSummary,
+                amountCharged,
+            })
             .from(bookings)
             .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
             .where(eq(vehicles.ownerId, ownerId))
@@ -98,7 +119,11 @@ export class BookingsRepository {
         db: DrizzleDbOrTx = this.db,
     ): Promise<BookingWithVehicle | undefined> {
         const [row] = await db
-            .select({ booking: bookings, vehicle: vehicleSummary })
+            .select({
+                booking: bookings,
+                vehicle: vehicleSummary,
+                amountCharged,
+            })
             .from(bookings)
             .innerJoin(vehicles, eq(vehicles.id, bookings.vehicleId))
             .where(
@@ -337,6 +362,29 @@ export class BookingsRepository {
                         eq(bookings.status, 'pending_owner_approval'),
                         sql`${bookings.createdAt} + (SELECT owner_approval_deadline_minutes FROM platform_settings WHERE id = 1) * interval '1 minute' <= ${now}`,
                     ),
+                ),
+            )
+            .returning({ id: bookings.id });
+        return rows.map((row) => row.id);
+    }
+
+    /*
+     * Moves a confirmed booking to no_show when the start has passed and
+     * nobody checked in. This does not refund rental or deposit and does
+     * not expire unpaid approvals. hold_expires_at is not read.
+     */
+    async transitionNoShows(
+        now: Date,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<string[]> {
+        const rows = await db
+            .update(bookings)
+            .set({ status: 'no_show', updatedAt: now })
+            .where(
+                and(
+                    eq(bookings.status, 'confirmed'),
+                    isNull(bookings.pickedUpAt),
+                    lte(bookings.startTime, now),
                 ),
             )
             .returning({ id: bookings.id });

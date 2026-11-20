@@ -1,7 +1,8 @@
 /*
  * Statuses that hold a vehicle inside bookings_no_overlap.
  * Discovery and booking inventory checks must use this same set.
- * expired, rejected, cancelled, and completed do not hold the vehicle.
+ * expired, rejected, cancelled, completed, no_show, and disputed do not
+ * hold the vehicle.
  * hold_expires_at does not release a row; only leaving this set does.
  */
 export const INVENTORY_HOLDING_STATUSES = [

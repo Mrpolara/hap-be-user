@@ -75,8 +75,8 @@ export class BookingsController {
     }
 
     /*
-     * Unpaid cancel. The service rejects every status that has been charged
-     * or has already left the unpaid states.
+     * Unpaid cancel is free. Confirmed before start refunds through the
+     * payment service. active and later statuses are rejected.
      */
     @Post(':id/cancel')
     @HttpCode(200)
@@ -89,6 +89,23 @@ export class BookingsController {
         return apiSuccess(
             BOOKING_RESPONSE_MESSAGES.CANCELLED,
             await this.bookingsService.cancel(actor.userId, id, body),
+        );
+    }
+
+    /*
+     * Check-in after the trip start. The service sets picked_up_at so the
+     * no-show job will not take the booking.
+     */
+    @Post(':id/check-in')
+    @HttpCode(200)
+    @ApiOkResponse()
+    async checkIn(
+        @CurrentUser() actor: AuthenticatedUser,
+        @Param('id', new ParseUUIDPipe()) id: string,
+    ) {
+        return apiSuccess(
+            BOOKING_RESPONSE_MESSAGES.CHECKED_IN,
+            await this.bookingsService.checkIn(actor.userId, id),
         );
     }
 }

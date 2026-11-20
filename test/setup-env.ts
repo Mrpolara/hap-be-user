@@ -33,4 +33,7 @@ Object.assign(process.env, {
     TWILIO_VERIFY_SERVICE_SID: 'test',
     TWILIO_API_KEY: 'test',
     TWILIO_API_SECRET: 'test',
+    RAZORPAY_KEY_ID: 'rzp_test_phase5key',
+    RAZORPAY_KEY_SECRET: 'phase5-key-secret',
+    RAZORPAY_WEBHOOK_SECRET: 'phase5-webhook-secret',
 });

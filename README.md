@@ -99,8 +99,10 @@ origins. Set `TRUST_PROXY` to the actual trusted proxy IPs/CIDRs when deployed
 behind a proxy; the default is `false`. Wildcards and trust-all are rejected.
 Swagger is available at `/api/docs` outside production and disabled in production.
 All application routes require authentication except OTP send/verify, refresh,
-health, and public vehicle discovery (`GET /api/v1/vehicles` and
-`GET /api/v1/vehicles/:id`). A bearer token on discovery is optional. When it
+health, public vehicle discovery (`GET /api/v1/vehicles` and
+`GET /api/v1/vehicles/:id`), and `POST /api/v1/payments/razorpay/webhook`.
+The webhook is public and accepts a body only after the Razorpay signature
+matches the raw bytes and `RAZORPAY_WEBHOOK_SECRET`. A bearer token on discovery is optional. When it
 is valid, each vehicle includes `isFavorite`. Anonymous responses include
 `rating` and `ratingCount` and omit favorite fields. An invalid bearer token
 is rejected. Public `latitude` and `longitude` are rounded half away from zero
@@ -244,10 +246,36 @@ items alongside the output; the script does not mathematically prove 3NF:
 `POST /api/v1/bookings` creates `pending_owner_approval` and writes no payment.
 The quote uses the daily rate. `GET /api/v1/bookings` and
 `GET /api/v1/customers/bookings` return the same view: `startAt`, `endAt`, and
-a vehicle summary without owner id or precise coordinates.
+a vehicle summary without owner id or precise coordinates. `amountCharged` is
+`0.00` until a capture.
 `POST /api/v1/owners/bookings/:id/approve` moves that request to `pending_payment`
 and copies `platform_settings.payment_deadline_minutes` onto `payment_deadline_at`.
-Reject and unpaid cancel do not charge the customer. Razorpay is Phase 5.
+Approve, reject, and unpaid cancel do not charge the customer.
+
+`POST /api/v1/bookings/:id/payment-orders` is allowed only for the customer who
+owns a `pending_payment` booking whose deadline has not passed. The body has no
+amount. The order is the stored `total_amount` (rental + tax + deposit) in
+paise. `RAZORPAY_KEY_ID` is returned for checkout. `RAZORPAY_KEY_SECRET` is not.
+The same booking keeps one order. Capture happens only from
+`payment.captured` after the signature check, and only when the webhook amount
+matches that total. `amountCharged` then becomes the captured total.
+`POST /api/v1/bookings/:id/check-in` moves `confirmed` to `active` at or after
+the start. `POST /api/v1/owners/bookings/:id/complete` moves `active` to
+`completed`. `vehicleOk: true` records owner acceptance.
+
+Cancelling `confirmed` before the start refunds
+`rental + tax - floor(rental * cancellation_fee_bps / 10000)` and the full
+deposit as a separate refund. The basis points are the booking snapshot.
+`0` refunds all rental and tax. Changing `platform_settings` later does not
+change that snapshot. `active` and later statuses cannot be cancelled.
+
+`npm run jobs:no-show` moves `confirmed` bookings whose start has passed and
+which were never checked in to `no_show`. It does not refund rental or deposit
+and it does not expire unpaid bookings. `npm run jobs:release-deposits`
+refunds a held deposit after `completed` when the owner accepted the vehicle,
+or when the booking's dispute-window snapshot has elapsed and no dispute is
+`open`. It does not refund a `no_show` deposit and it does not take a
+cancellation fee from the deposit. There is no dispute admin API in this phase.
 
 Run the expiry command about once a minute outside the API process:
 

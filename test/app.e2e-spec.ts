@@ -6,7 +6,7 @@ import {
 } from '@nestjs/platform-fastify';
 import { JwtService } from '@nestjs/jwt';
 import { Pool } from 'pg';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { AppModule } from '../src/app.module';
 import { validateEnvironment } from '../src/config/env.validation';
 import { configureApp } from '../src/app.setup';
@@ -15,6 +15,7 @@ import { PG_POOL } from '@/database/database.constants';
 import { FIREBASE_STORAGE } from '@/integrations/firebase/firebase.constants';
 import { TWILIO_CLIENT } from '@/integrations/twilio/twilio.constants';
 import { BookingsService } from '@/modules/bookings/bookings.service';
+import { PaymentsService } from '@/modules/payments/payments.service';
 import { AccountErasureStub } from '@/modules/users/account-erasure.stub';
 import { UsersService } from '@/modules/users/users.service';
 import { UsersAddressesService } from '@/modules/users/users-addresses/users-addresses.service';
@@ -26,6 +27,17 @@ import { TokenService } from '@/modules/auth/token.service';
 import { SessionRepository } from '@/modules/auth/session.repository';
 import { AuthRateLimitsService } from '@/modules/auth/auth-rate-limits.service';
 import type { OtpVerificationResult } from '@/modules/auth/auth.types';
+
+function fetchTarget(input: unknown): string {
+    if (typeof input === 'string') return input;
+    if (input instanceof URL) return input.toString();
+    if (input instanceof Request) return input.url;
+    return '';
+}
+
+function fetchPayload(body: unknown): string {
+    return typeof body === 'string' ? body : '{}';
+}
 
 describe('Phase 0 real Postgres security gates', () => {
     let app: NestFastifyApplication;
@@ -79,6 +91,7 @@ describe('Phase 0 real Postgres security gates', () => {
             .compile();
         app = module.createNestApplication<NestFastifyApplication>(
             new FastifyAdapter({ trustProxy: false }),
+            { rawBody: true },
         );
         await configureApp(app);
         await app.init();
@@ -3333,6 +3346,724 @@ describe('Phase 0 real Postgres security gates', () => {
                 )
             ).rows[0].count,
         ).toBe('0');
+    });
+
+    const signWebhook = (payload: string, secret?: string) =>
+        createHmac(
+            'sha256',
+            secret ?? process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
+        )
+            .update(payload)
+            .digest('hex');
+
+    const postWebhook = (body: unknown, secret?: string) => {
+        const payload = JSON.stringify(body);
+        return app.inject({
+            method: 'POST',
+            url: '/api/v1/payments/razorpay/webhook',
+            headers: {
+                'content-type': 'application/json',
+                'x-razorpay-signature': signWebhook(payload, secret),
+            },
+            payload,
+        });
+    };
+
+    const paymentEvent = (
+        name: 'payment.captured' | 'payment.authorized',
+        orderId: string,
+        paymentId: string,
+        amount: number,
+    ) => ({
+        event: name,
+        payload: {
+            payment: {
+                entity: {
+                    id: paymentId,
+                    order_id: orderId,
+                    amount,
+                    currency: 'INR',
+                    status:
+                        name === 'payment.captured' ? 'captured' : 'authorized',
+                },
+            },
+        },
+    });
+
+    it('Phase5 captures the server total after approval and refunds a 0 bps cancel', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const stranger = await loginPhone('9876543213');
+        await pool.query(
+            'UPDATE vehicles SET security_deposit = 500 WHERE id = $1',
+            [vehicleId],
+        );
+        const window = futureWindow(90);
+        const created = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase5-create',
+        );
+        expect(created.statusCode).toBe(201);
+        const bookingId = created.json<{ data: { id: string } }>().data.id;
+        const approved = await app.inject({
+            method: 'POST',
+            url: `/api/v1/owners/bookings/${bookingId}/approve`,
+            headers: bearer(owner.accessToken),
+        });
+        expect(approved.statusCode).toBe(200);
+        expect(
+            approved.json<{ data: { amountCharged: string } }>().data
+                .amountCharged,
+        ).toBe('0.00');
+        expect(
+            (
+                await pool.query<{ count: string }>(
+                    'SELECT count(*) FROM payments',
+                )
+            ).rows[0].count,
+        ).toBe('0');
+        const quoted = created.json<{
+            data: {
+                totalAmount: string;
+                rentalAmount: string;
+                taxAmount: string;
+                depositAmount: string;
+            };
+        }>().data;
+        expect(quoted).toMatchObject({
+            rentalAmount: '200.00',
+            taxAmount: '36.00',
+            depositAmount: '500.00',
+            totalAmount: '736.00',
+        });
+        const orders: number[] = [];
+        const refunds: number[] = [];
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation((input: unknown, init?: { body?: unknown }) => {
+                const url = fetchTarget(input);
+                const body = JSON.parse(fetchPayload(init?.body)) as {
+                    amount?: number;
+                    receipt?: string;
+                };
+                if (url.endsWith('/v1/orders')) {
+                    orders.push(body.amount ?? 0);
+                    return Response.json({
+                        id: `order_phase5_${orders.length}`,
+                        amount: body.amount,
+                        currency: 'INR',
+                    });
+                }
+                if (url.endsWith('/refund')) {
+                    refunds.push(body.amount ?? 0);
+                    return Response.json({
+                        id: `rfnd_${body.receipt}`,
+                        amount: body.amount,
+                        status: 'processed',
+                    });
+                }
+                if (url.endsWith('/capture')) {
+                    return Response.json({
+                        id: 'pay_authorized',
+                        amount: body.amount,
+                        currency: 'INR',
+                        status: 'captured',
+                    });
+                }
+                return new Response('missing', { status: 404 });
+            });
+        try {
+            const rejectedAmount = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': 'phase5-order',
+                },
+                payload: { amount: 1 },
+            });
+            expect(rejectedAmount.statusCode).toBe(422);
+            expect(orders).toHaveLength(0);
+            const denied = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(stranger.accessToken),
+                    'idempotency-key': 'phase5-stranger',
+                },
+                payload: {},
+            });
+            expect(denied.statusCode).toBe(404);
+            const order = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': 'phase5-order',
+                },
+                payload: {},
+            });
+            expect(order.statusCode).toBe(201);
+            const orderBody = order.json<{
+                data: { orderId: string; amount: string; keyId: string };
+            }>().data;
+            expect(orderBody.amount).toBe('736.00');
+            expect(orderBody.keyId).toBe('rzp_test_phase5key');
+            expect(JSON.stringify(orderBody)).not.toContain(
+                'phase5-key-secret',
+            );
+            expect(JSON.stringify(orderBody)).not.toContain(
+                'phase5-webhook-secret',
+            );
+            expect(orders).toEqual([73600]);
+            const replay = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': 'phase5-order',
+                },
+                payload: {},
+            });
+            expect(replay.statusCode).toBe(201);
+            expect(
+                replay.json<{ data: { orderId: string } }>().data.orderId,
+            ).toBe(orderBody.orderId);
+            const otherKey = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': 'phase5-order-again',
+                },
+                payload: {},
+            });
+            expect(otherKey.statusCode).toBe(201);
+            expect(
+                otherKey.json<{ data: { orderId: string } }>().data.orderId,
+            ).toBe(orderBody.orderId);
+            expect(orders).toEqual([73600]);
+            const badSignature = await postWebhook(
+                paymentEvent(
+                    'payment.captured',
+                    orderBody.orderId,
+                    'pay_phase5',
+                    73600,
+                ),
+                'wrong-webhook-secret',
+            );
+            expect(badSignature.statusCode).toBe(401);
+            const mismatch = await postWebhook(
+                paymentEvent(
+                    'payment.captured',
+                    orderBody.orderId,
+                    'pay_phase5',
+                    1,
+                ),
+            );
+            expect(mismatch.statusCode).toBe(400);
+            expect(mismatch.json<{ code: string }>().code).toBe(
+                'VALIDATION_ERROR',
+            );
+            const authorized = await postWebhook(
+                paymentEvent(
+                    'payment.authorized',
+                    orderBody.orderId,
+                    'pay_phase5',
+                    73600,
+                ),
+            );
+            expect(authorized.statusCode).toBe(200);
+            const stillPending = await pool.query<{ status: string }>(
+                'SELECT status FROM bookings WHERE id = $1',
+                [bookingId],
+            );
+            expect(stillPending.rows[0].status).toBe('pending_payment');
+            const captured = await postWebhook(
+                paymentEvent(
+                    'payment.captured',
+                    orderBody.orderId,
+                    'pay_phase5',
+                    73600,
+                ),
+            );
+            expect(captured.statusCode).toBe(200);
+            const replayed = await postWebhook(
+                paymentEvent(
+                    'payment.captured',
+                    orderBody.orderId,
+                    'pay_phase5',
+                    73600,
+                ),
+            );
+            expect(replayed.statusCode).toBe(200);
+            const stored = await pool.query<{
+                status: string;
+                amount: string;
+                provider_payment_id: string;
+                deposit_status: string;
+            }>(
+                `SELECT b.status, p.amount::text AS amount, p.provider_payment_id, b.deposit_status
+                 FROM bookings b JOIN payments p ON p.booking_id = b.id WHERE b.id = $1`,
+                [bookingId],
+            );
+            expect(stored.rows).toEqual([
+                {
+                    status: 'confirmed',
+                    amount: '736.00',
+                    provider_payment_id: 'pay_phase5',
+                    deposit_status: 'held',
+                },
+            ]);
+            const viewed = await app.inject({
+                method: 'GET',
+                url: `/api/v1/bookings/${bookingId}`,
+                headers: bearer(customer.accessToken),
+            });
+            expect(
+                viewed.json<{ data: { amountCharged: string } }>().data
+                    .amountCharged,
+            ).toBe('736.00');
+            const cancelled = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/cancel`,
+                headers: bearer(customer.accessToken),
+                payload: { reason: 'plans' },
+            });
+            expect(cancelled.statusCode).toBe(200);
+            expect(
+                cancelled.json<{ data: { status: string } }>().data.status,
+            ).toBe('cancelled');
+            expect(refunds).toEqual([23600, 50000]);
+            const lines = await pool.query<{ kind: string; amount: string }>(
+                `SELECT kind, amount::text AS amount FROM refunds WHERE booking_id = $1 ORDER BY kind`,
+                [bookingId],
+            );
+            expect(lines.rows).toEqual([
+                { kind: 'rental_tax', amount: '236.00' },
+                { kind: 'deposit', amount: '500.00' },
+            ]);
+            const again = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/cancel`,
+                headers: bearer(customer.accessToken),
+                payload: {},
+            });
+            expect(again.statusCode).toBe(200);
+            expect(refunds).toEqual([23600, 50000]);
+            const payment = await pool.query<{ status: string }>(
+                'SELECT status FROM payments WHERE booking_id = $1',
+                [bookingId],
+            );
+            expect(payment.rows[0].status).toBe('refunded');
+        } finally {
+            fetchMock.mockRestore();
+        }
+    });
+
+    it('Phase5 refunds from the booking fee snapshot when settings change', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        await pool.query(
+            'UPDATE vehicles SET security_deposit = 500 WHERE id = $1',
+            [vehicleId],
+        );
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation((input: unknown, init?: { body?: unknown }) => {
+                const url = fetchTarget(input);
+                const body = JSON.parse(fetchPayload(init?.body)) as {
+                    amount?: number;
+                    receipt?: string;
+                };
+                if (url.endsWith('/v1/orders')) {
+                    return Response.json({
+                        id: `order_${body.receipt}`,
+                        amount: body.amount,
+                        currency: 'INR',
+                    });
+                }
+                if (url.endsWith('/refund')) {
+                    return Response.json({
+                        id: `rfnd_${body.receipt}`,
+                        amount: body.amount,
+                        status: 'processed',
+                    });
+                }
+                return Response.json({
+                    id: 'pay_cap',
+                    amount: body.amount,
+                    currency: 'INR',
+                    status: 'captured',
+                });
+            });
+        const pay = async (offset: number, key: string) => {
+            const window = futureWindow(offset);
+            const created = await postBooking(
+                customer.accessToken,
+                vehicleId,
+                window.start,
+                window.end,
+                key,
+            );
+            expect(created.statusCode).toBe(201);
+            const bookingId = created.json<{ data: { id: string } }>().data.id;
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                        headers: bearer(owner.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            const order = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': `${key}-pay`,
+                },
+                payload: {},
+            });
+            expect(order.statusCode).toBe(201);
+            const orderId = order.json<{ data: { orderId: string } }>().data
+                .orderId;
+            const captured = await postWebhook(
+                paymentEvent('payment.captured', orderId, `pay_${key}`, 73600),
+            );
+            expect(captured.statusCode).toBe(200);
+            return bookingId;
+        };
+        try {
+            await pool.query(
+                'UPDATE platform_settings SET cancellation_fee_bps = 1000 WHERE id = 1',
+            );
+            const tenPercent = await pay(120, 'phase5-bps');
+            await pool.query(
+                'UPDATE platform_settings SET cancellation_fee_bps = 5000 WHERE id = 1',
+            );
+            const cancelled = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${tenPercent}/cancel`,
+                headers: bearer(customer.accessToken),
+                payload: {},
+            });
+            expect(cancelled.statusCode).toBe(200);
+            const lines = await pool.query<{ kind: string; amount: string }>(
+                `SELECT kind, amount::text AS amount FROM refunds WHERE booking_id = $1 ORDER BY kind`,
+                [tenPercent],
+            );
+            expect(lines.rows).toEqual([
+                { kind: 'rental_tax', amount: '216.00' },
+                { kind: 'deposit', amount: '500.00' },
+            ]);
+            expect(
+                (
+                    await pool.query<{ status: string }>(
+                        'SELECT status FROM payments WHERE booking_id = $1',
+                        [tenPercent],
+                    )
+                ).rows[0].status,
+            ).toBe('succeeded');
+            await pool.query(
+                'UPDATE platform_settings SET cancellation_fee_bps = 0 WHERE id = 1',
+            );
+            const full = await pay(130, 'phase5-zero');
+            await pool.query(
+                'UPDATE platform_settings SET cancellation_fee_bps = 2500 WHERE id = 1',
+            );
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/bookings/${full}/cancel`,
+                        headers: bearer(customer.accessToken),
+                        payload: {},
+                    })
+                ).statusCode,
+            ).toBe(200);
+            const fullLines = await pool.query<{
+                kind: string;
+                amount: string;
+            }>(
+                `SELECT kind, amount::text AS amount FROM refunds WHERE booking_id = $1 ORDER BY kind`,
+                [full],
+            );
+            expect(fullLines.rows).toEqual([
+                { kind: 'rental_tax', amount: '236.00' },
+                { kind: 'deposit', amount: '500.00' },
+            ]);
+        } finally {
+            fetchMock.mockRestore();
+        }
+    });
+
+    it('Phase5 no-show keeps the deposit and release refunds only a completed deposit', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        await pool.query(
+            'UPDATE vehicles SET security_deposit = 500 WHERE id = $1',
+            [vehicleId],
+        );
+        const refunds: Array<{ amount: number; url: string }> = [];
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation((input: unknown, init?: { body?: unknown }) => {
+                const url = fetchTarget(input);
+                const body = JSON.parse(fetchPayload(init?.body)) as {
+                    amount?: number;
+                    receipt?: string;
+                };
+                if (url.endsWith('/v1/orders')) {
+                    return Response.json({
+                        id: `order_${body.receipt}`,
+                        amount: body.amount,
+                        currency: 'INR',
+                    });
+                }
+                if (url.endsWith('/refund')) {
+                    refunds.push({ amount: body.amount ?? 0, url });
+                    return Response.json({
+                        id: `rfnd_${body.receipt}`,
+                        amount: body.amount,
+                        status: 'processed',
+                    });
+                }
+                return Response.json({ ok: true });
+            });
+        const pay = async (offset: number, key: string) => {
+            const window = futureWindow(offset);
+            const created = await postBooking(
+                customer.accessToken,
+                vehicleId,
+                window.start,
+                window.end,
+                key,
+            );
+            expect(created.statusCode).toBe(201);
+            const bookingId = created.json<{ data: { id: string } }>().data.id;
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                        headers: bearer(owner.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            const order = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': `${key}-pay`,
+                },
+                payload: {},
+            });
+            expect(order.statusCode).toBe(201);
+            const orderId = order.json<{ data: { orderId: string } }>().data
+                .orderId;
+            expect(
+                (
+                    await postWebhook(
+                        paymentEvent(
+                            'payment.captured',
+                            orderId,
+                            `pay_${key}`,
+                            73600,
+                        ),
+                    )
+                ).statusCode,
+            ).toBe(200);
+            return bookingId;
+        };
+        const shiftToNow = (bookingId: string) =>
+            pool.query(
+                `UPDATE bookings
+                 SET start_time = now() - interval '2 hours',
+                     end_time = now() + interval '26 hours'
+                 WHERE id = $1`,
+                [bookingId],
+            );
+        try {
+            const missed = await pay(150, 'phase5-noshow');
+            const unpaid = await postBooking(
+                customer.accessToken,
+                vehicleId,
+                futureWindow(160).start,
+                futureWindow(160).end,
+                'phase5-unpaid',
+            );
+            const unpaidId = unpaid.json<{ data: { id: string } }>().data.id;
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${unpaidId}/approve`,
+                        headers: bearer(owner.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            await shiftToNow(missed);
+            const noShow = await app
+                .get(BookingsService)
+                .transitionNoShows(new Date());
+            expect(noShow).toEqual([missed]);
+            expect(
+                (
+                    await pool.query<{
+                        status: string;
+                        deposit_status: string;
+                    }>(
+                        'SELECT status, deposit_status FROM bookings WHERE id = $1',
+                        [missed],
+                    )
+                ).rows[0],
+            ).toEqual({ status: 'no_show', deposit_status: 'held' });
+            expect(
+                (
+                    await pool.query<{ status: string }>(
+                        'SELECT status FROM bookings WHERE id = $1',
+                        [unpaidId],
+                    )
+                ).rows[0].status,
+            ).toBe('pending_payment');
+            expect(
+                (
+                    await pool.query<{ count: string }>(
+                        'SELECT count(*) FROM refunds WHERE booking_id = $1',
+                        [missed],
+                    )
+                ).rows[0].count,
+            ).toBe('0');
+            await app.get(BookingsService).expireDue(new Date());
+            expect(
+                (
+                    await pool.query<{ status: string }>(
+                        'SELECT status FROM bookings WHERE id = $1',
+                        [missed],
+                    )
+                ).rows[0].status,
+            ).toBe('no_show');
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual(
+                [],
+            );
+
+            const accepted = await pay(170, 'phase5-accept');
+            await shiftToNow(accepted);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/bookings/${accepted}/check-in`,
+                        headers: bearer(customer.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/bookings/${accepted}/cancel`,
+                        headers: bearer(customer.accessToken),
+                        payload: {},
+                    })
+                ).statusCode,
+            ).toBe(409);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${accepted}/complete`,
+                        headers: bearer(customer.accessToken),
+                        payload: { vehicleOk: true },
+                    })
+                ).statusCode,
+            ).toBe(403);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${accepted}/complete`,
+                        headers: bearer(owner.accessToken),
+                        payload: { vehicleOk: true },
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual([
+                accepted,
+            ]);
+            expect(refunds.map((refund) => refund.amount)).toEqual([50000]);
+            const acceptedLines = await pool.query<{
+                kind: string;
+                amount: string;
+            }>(
+                `SELECT kind, amount::text AS amount FROM refunds WHERE booking_id = $1`,
+                [accepted],
+            );
+            expect(acceptedLines.rows).toEqual([
+                { kind: 'deposit', amount: '500.00' },
+            ]);
+
+            const held = await pay(180, 'phase5-window');
+            await shiftToNow(held);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/bookings/${held}/check-in`,
+                        headers: bearer(customer.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${held}/complete`,
+                        headers: bearer(owner.accessToken),
+                        payload: { vehicleOk: false },
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual(
+                [],
+            );
+            await pool.query(
+                `UPDATE bookings SET completed_at = now() - interval '8 days' WHERE id = $1`,
+                [held],
+            );
+            await pool.query(
+                `INSERT INTO disputes (booking_id, status) VALUES ($1, 'open')`,
+                [held],
+            );
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual(
+                [],
+            );
+            await pool.query(
+                `UPDATE disputes SET status = 'resolved', resolved_at = now() WHERE booking_id = $1`,
+                [held],
+            );
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual([
+                held,
+            ]);
+            const heldLines = await pool.query<{
+                kind: string;
+                amount: string;
+            }>(
+                `SELECT kind, amount::text AS amount FROM refunds WHERE booking_id = $1`,
+                [held],
+            );
+            expect(heldLines.rows).toEqual([
+                { kind: 'deposit', amount: '500.00' },
+            ]);
+            expect(refunds.map((refund) => refund.amount)).toEqual([
+                50000, 50000,
+            ]);
+        } finally {
+            fetchMock.mockRestore();
+        }
     });
 });
 

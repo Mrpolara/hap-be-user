@@ -8,6 +8,7 @@ import {
     PersistenceInvariantException,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
+import { fromPaise, toPaise } from '@/common/money/paise';
 import {
     postgresExclusionViolation,
     postgresUniqueViolation,
@@ -16,9 +17,12 @@ import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
 import type { Booking } from '@/database/types';
 
+import { PaymentsService } from '@/modules/payments/payments.service';
+
 import { toBookingView, type BookingView } from './booking.mapper';
 import { BookingsRepository } from './bookings.repository';
 import { CancelBookingRequestDto } from './dto/cancel-booking.request.dto';
+import { CompleteBookingRequestDto } from './dto/complete-booking.request.dto';
 import { CreateBookingRequestDto } from './dto/create-booking.request.dto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,13 +32,6 @@ const UNPAID_STATUSES = [
     'pending_owner_approval',
     'pending_payment',
 ] as const satisfies ReadonlyArray<Booking['status']>;
-
-const toPaise = (value: string) => {
-    const [whole, fraction = ''] = value.split('.');
-    return BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2));
-};
-const fromPaise = (value: bigint) =>
-    `${value / 100n}.${(value % 100n).toString().padStart(2, '0')}`;
 
 /*
  * `rate` is a fraction in [0, 1]. 0.1800 is 1,800 basis points, which is 18%.
@@ -53,15 +50,16 @@ const taxFractionToBps = (rate: string): bigint => {
 
 /*
  * Owner-approval booking requests. Create charges nothing and leaves
- * pending_owner_approval. Payment capture is Phase 5 and starts only after
- * the owner approves. Inventory is the vehicle row lock plus the exclusion
- * constraint. hold_expires_at is not used.
+ * pending_owner_approval. Capture lives in the payments module and starts
+ * only after the owner approves. Inventory is the vehicle row lock plus the
+ * exclusion constraint. hold_expires_at is not used.
  */
 @Injectable()
 export class BookingsService {
     constructor(
         private readonly database: DatabaseTransaction,
         private readonly bookings: BookingsRepository,
+        private readonly payments: PaymentsService,
     ) {}
 
     /*
@@ -69,7 +67,9 @@ export class BookingsService {
      */
     async list(customerId: string): Promise<BookingView[]> {
         const rows = await this.bookings.listForCustomer(customerId);
-        return rows.map((row) => toBookingView(row.booking, row.vehicle));
+        return rows.map((row) =>
+            toBookingView(row.booking, row.vehicle, row.amountCharged),
+        );
     }
 
     /*
@@ -77,7 +77,9 @@ export class BookingsService {
      */
     async listForOwner(ownerId: string): Promise<BookingView[]> {
         const rows = await this.bookings.listForOwner(ownerId);
-        return rows.map((row) => toBookingView(row.booking, row.vehicle));
+        return rows.map((row) =>
+            toBookingView(row.booking, row.vehicle, row.amountCharged),
+        );
     }
 
     /*
@@ -86,7 +88,11 @@ export class BookingsService {
     async findOne(customerId: string, id: string): Promise<BookingView> {
         const booking = await this.bookings.findForCustomer(customerId, id);
         if (!booking) throw new NotFoundError('Booking not found');
-        return toBookingView(booking.booking, booking.vehicle);
+        return toBookingView(
+            booking.booking,
+            booking.vehicle,
+            booking.amountCharged,
+        );
     }
 
     /*
@@ -308,9 +314,11 @@ export class BookingsService {
     }
 
     /*
-     * Customer cancel while unpaid. pending_owner_approval and pending_payment
-     * are free. Confirmed and later statuses are not cancelled here.
-     * The booking row lock makes this atomic with approve and reject.
+     * Customer cancel. Unpaid statuses are free and write no refund.
+     * confirmed before start delegates to the payment service, which refunds
+     * rental and tax from the snapshotted fee and the deposit on its own line.
+     * active and later statuses cannot be cancelled. A cancelled paid booking
+     * is replayed by the payment service without a second provider call.
      */
     async cancel(
         customerId: string,
@@ -318,35 +326,127 @@ export class BookingsService {
         body: CancelBookingRequestDto,
     ): Promise<BookingView> {
         const reason = body.reason?.trim() ? body.reason.trim() : null;
-        return this.database.transaction(async (tx) => {
+        const outcome = await this.database.transaction(async (tx) => {
             const locked = await this.bookings.lockById(bookingId, tx);
             if (!locked || locked.customerId !== customerId)
                 throw new NotFoundError('Booking not found');
             if (
-                !UNPAID_STATUSES.includes(
+                UNPAID_STATUSES.includes(
                     locked.status as (typeof UNPAID_STATUSES)[number],
                 )
-            )
-                throw new ConflictError('Booking cannot be cancelled');
+            ) {
+                const updated = await this.bookings.replaceStatus(
+                    bookingId,
+                    [...UNPAID_STATUSES],
+                    {
+                        status: 'cancelled',
+                        cancelledAt: new Date(),
+                        cancelledBy: customerId,
+                        cancellationReason: reason,
+                    },
+                    tx,
+                );
+                if (!updated)
+                    throw new ConflictError('Booking cannot be cancelled');
+                const vehicle = await this.bookings.vehicleOwner(
+                    updated.vehicleId,
+                    tx,
+                );
+                if (!vehicle) throw new PersistenceInvariantException();
+                return {
+                    kind: 'unpaid' as const,
+                    view: toBookingView(updated, vehicle),
+                };
+            }
+            if (
+                locked.status === 'cancelled' ||
+                (locked.status === 'confirmed' &&
+                    locked.pickedUpAt === null &&
+                    locked.startTime.getTime() > Date.now())
+            ) {
+                return { kind: 'paid' as const };
+            }
+            throw new ConflictError('Booking cannot be cancelled');
+        });
+        if (outcome.kind === 'unpaid') return outcome.view;
+        return this.payments.refundCancellation(customerId, bookingId, reason);
+    }
+
+    /*
+     * Customer check-in. confirmed becomes active and picked_up_at is set.
+     * The no-show job requires that timestamp to stay null. Check-in is
+     * refused before the trip start and after the booking has left confirmed.
+     */
+    async checkIn(customerId: string, bookingId: string): Promise<BookingView> {
+        return this.database.transaction(async (tx) => {
+            const locked = await this.bookings.lockById(bookingId, tx);
+            if (!locked || locked.customerId !== customerId)
+                throw new NotFoundError('Booking not found');
+            const now = new Date();
+            if (
+                locked.status !== 'confirmed' ||
+                now.getTime() < locked.startTime.getTime() ||
+                now.getTime() >= locked.endTime.getTime()
+            ) {
+                throw new ConflictError('Booking cannot be checked in');
+            }
             const updated = await this.bookings.replaceStatus(
                 bookingId,
-                [...UNPAID_STATUSES],
-                {
-                    status: 'cancelled',
-                    cancelledAt: new Date(),
-                    cancelledBy: customerId,
-                    cancellationReason: reason,
-                },
+                ['confirmed'],
+                { status: 'active', pickedUpAt: now },
                 tx,
             );
             if (!updated)
-                throw new ConflictError('Booking cannot be cancelled');
+                throw new ConflictError('Booking cannot be checked in');
             const vehicle = await this.bookings.vehicleOwner(
                 updated.vehicleId,
                 tx,
             );
             if (!vehicle) throw new PersistenceInvariantException();
-            return toBookingView(updated, vehicle);
+            const row = await this.bookings.findForCustomer(
+                customerId,
+                bookingId,
+                tx,
+            );
+            if (!row) throw new PersistenceInvariantException();
+            return toBookingView(updated, vehicle, row.amountCharged);
+        });
+    }
+
+    /*
+     * Owner completion. active becomes completed. vehicleOk records acceptance
+     * of the returned vehicle, which lets deposit release run before the
+     * dispute window ends. vehicleOk false leaves acceptance unset. This
+     * does not refund and does not open a dispute.
+     */
+    async complete(
+        ownerId: string,
+        bookingId: string,
+        body: CompleteBookingRequestDto,
+    ): Promise<BookingView> {
+        return this.database.transaction(async (tx) => {
+            const locked = await this.requireOwnerBooking(
+                ownerId,
+                bookingId,
+                tx,
+            );
+            if (locked.booking.status !== 'active') {
+                throw new ConflictError('Booking cannot be completed');
+            }
+            const now = new Date();
+            const updated = await this.bookings.replaceStatus(
+                bookingId,
+                ['active'],
+                {
+                    status: 'completed',
+                    completedAt: now,
+                    vehicleAcceptedAt: body.vehicleOk ? now : null,
+                },
+                tx,
+            );
+            if (!updated)
+                throw new ConflictError('Booking cannot be completed');
+            return toBookingView(updated, locked.vehicle);
         });
     }
 
@@ -356,6 +456,15 @@ export class BookingsService {
      */
     expireDue(now = new Date()): Promise<string[]> {
         return this.bookings.expireDue(now);
+    }
+
+    /*
+     * Separate from unpaid expiry. Confirmed bookings past start with no
+     * check-in become no_show. Rental is not refunded and the deposit stays
+     * held for inspection.
+     */
+    transitionNoShows(now = new Date()): Promise<string[]> {
+        return this.bookings.transitionNoShows(now);
     }
 
     private bookable(
@@ -414,6 +523,6 @@ export class BookingsService {
             db,
         );
         if (!row) throw new PersistenceInvariantException();
-        return toBookingView(row.booking, row.vehicle);
+        return toBookingView(row.booking, row.vehicle, row.amountCharged);
     }
 }

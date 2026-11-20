@@ -1,18 +1,23 @@
-// src/database/schema/payments.ts
-
+/*
+ * One Razorpay charge for a booking. amount is the server total in rupees,
+ * never a client-supplied number. provider_order_id is the Razorpay order.
+ * provider_payment_id is set only when that order is captured for the same amount.
+ */
+import { sql } from 'drizzle-orm';
 import {
     char,
+    check,
     index,
     numeric,
     pgTable,
     timestamp,
+    uniqueIndex,
     uuid,
     varchar,
 } from 'drizzle-orm/pg-core';
 
 import { paymentStatusEnum } from './enums';
 import { bookings } from './bookings';
-import { uniqueIndex } from 'drizzle-orm/pg-core';
 
 export const payments = pgTable(
     'payments',
@@ -35,6 +40,7 @@ export const payments = pgTable(
         providerPaymentId: varchar('provider_payment_id', {
             length: 255,
         }),
+        providerOrderId: varchar('provider_order_id', { length: 255 }),
 
         amount: numeric('amount', {
             precision: 12,
@@ -68,5 +74,21 @@ export const payments = pgTable(
             table.provider,
             table.providerPaymentId,
         ),
+        uniqueIndex('payments_provider_order_id_idx').on(
+            table.provider,
+            table.providerOrderId,
+        ),
+        /*
+         * One live charge per booking. A failed row can be replaced.
+         * succeeded and refunded stay unique so capture cannot be repeated
+         * as a second payment.
+         */
+        uniqueIndex('payments_one_collectible_per_booking_idx')
+            .on(table.bookingId)
+            .where(
+                sql`${table.status} in ('pending', 'processing', 'succeeded', 'refunded')`,
+            ),
+        check('payments_currency_inr_check', sql`${table.currency} = 'INR'`),
+        check('payments_amount_positive_check', sql`${table.amount} > 0`),
     ],
 );

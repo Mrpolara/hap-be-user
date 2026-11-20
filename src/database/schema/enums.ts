@@ -1,7 +1,8 @@
 /*
  * Postgres enums that encode product rules.
- * booking_status below is the set persisted today. no_show and disputed are
- * later booking-phase values and are not added in this baseline.
+ * no_show and disputed were added after the baseline. no_show means a paid
+ * booking whose start passed with no check-in. disputed is reserved for a
+ * later dispute transition. Neither status holds inventory.
  */
 import { pgEnum } from 'drizzle-orm/pg-core';
 
@@ -29,7 +30,37 @@ export const bookingStatusEnum = pgEnum('booking_status', [
     'cancelled',
     'rejected',
     'expired',
+    'no_show',
+    'disputed',
 ]);
+
+/*
+ * Deposit ledger state. uncollected until capture. held after capture.
+ * released only after the deposit refund row is recorded. no_show stays held.
+ */
+export const depositStatusEnum = pgEnum('deposit_status', [
+    'uncollected',
+    'held',
+    'released',
+]);
+
+/*
+ * Refund line kinds. rental_tax is the rental and tax refund after the
+ * snapshotted cancellation fee. deposit is never folded into that fee.
+ */
+export const refundKindEnum = pgEnum('refund_kind', ['rental_tax', 'deposit']);
+
+export const refundStatusEnum = pgEnum('refund_status', [
+    'pending',
+    'succeeded',
+    'failed',
+]);
+
+/*
+ * Open disputes block deposit release. Phase 5 does not add an admin UI.
+ * A later phase inserts and resolves these rows. The release job only reads.
+ */
+export const disputeStatusEnum = pgEnum('dispute_status', ['open', 'resolved']);
 
 export const paymentStatusEnum = pgEnum('payment_status', [
     'pending',

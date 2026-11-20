@@ -13,7 +13,7 @@ async function bootstrap() {
     const app = await NestFactory.create<NestFastifyApplication>(
         AppModule,
         new FastifyAdapter({ trustProxy: config.TRUST_PROXY }),
-        { bufferLogs: true },
+        { bufferLogs: true, rawBody: true },
     );
     await configureApp(app);
     await app.listen(config.PORT, config.APP_HOST);

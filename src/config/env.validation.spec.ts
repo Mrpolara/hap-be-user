@@ -16,6 +16,9 @@ const valid = {
     TWILIO_VERIFY_SERVICE_SID: 'test',
     TWILIO_API_KEY: 'test',
     TWILIO_API_SECRET: 'test',
+    RAZORPAY_KEY_ID: 'rzp_test_phase5key',
+    RAZORPAY_KEY_SECRET: 'phase5-key-secret',
+    RAZORPAY_WEBHOOK_SECRET: 'phase5-webhook-secret',
 };
 
 describe('HAP-002/HAP-005 environment validation', () => {
@@ -71,6 +74,14 @@ describe('HAP-002/HAP-005 environment validation', () => {
             ).toThrow('FIREBASE_STORAGE_BUCKET');
         },
     );
+    it('rejects a short Razorpay secret without echoing the value', () => {
+        expect(() =>
+            validateEnvironment({
+                ...valid,
+                RAZORPAY_WEBHOOK_SECRET: 'short',
+            }),
+        ).toThrow(/^Invalid environment settings: RAZORPAY_WEBHOOK_SECRET$/);
+    });
     it('rejects wildcard origins and trust-all proxies', () => {
         expect(
             envSchema.safeParse({ ...valid, CORS_ORIGINS: '*' }).success,

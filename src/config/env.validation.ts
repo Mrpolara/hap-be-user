@@ -113,6 +113,11 @@ export const envSchema = z
             .regex(/^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/),
         FIREBASE_PRIVATE_KEY: z.string().min(1),
 
+        // ? INFO: RAZORPAY CONFIG
+        RAZORPAY_KEY_ID: z.string().regex(/^rzp_(test|live)_[A-Za-z0-9]+$/),
+        RAZORPAY_KEY_SECRET: z.string().min(8),
+        RAZORPAY_WEBHOOK_SECRET: z.string().min(8),
+
         // ? INFO: TWILIO CONFIG
         TWILIO_ACCOUNT_SID: z.string().min(1),
         TWILIO_VERIFY_SERVICE_SID: z.string().min(1),

@@ -38,6 +38,10 @@ function booking(overrides: Partial<Booking> = {}): Booking {
         cancellationFeeBps: 0,
         commissionBpsSnapshot: null,
         disputeWindowDaysSnapshot: 7,
+        pickedUpAt: null,
+        completedAt: null,
+        vehicleAcceptedAt: null,
+        depositStatus: 'uncollected',
         paymentDeadlineAt: null,
         cancelledAt: null,
         cancelledBy: null,
@@ -81,7 +85,9 @@ describe('BookingsService', () => {
         bindIdempotency: jest.fn(),
         replaceStatus: jest.fn(),
         expireDue: jest.fn(),
+        transitionNoShows: jest.fn(),
     };
+    const payments = { refundCancellation: jest.fn() };
     let service: BookingsService;
 
     beforeEach(() => {
@@ -127,7 +133,11 @@ describe('BookingsService', () => {
             booking: booking(),
             vehicle: summary,
         });
-        service = new BookingsService(database as never, repository as never);
+        service = new BookingsService(
+            database as never,
+            repository as never,
+            payments as never,
+        );
     });
 
     afterEach(() => {
@@ -399,10 +409,24 @@ describe('BookingsService', () => {
             }),
             tx,
         );
-        repository.lockById.mockResolvedValue(booking({ status: 'confirmed' }));
+        payments.refundCancellation.mockResolvedValue(
+            booking({ status: 'cancelled' }),
+        );
+        repository.lockById.mockResolvedValue(
+            booking({ status: 'confirmed', pickedUpAt: null }),
+        );
+        await service.cancel('customer-1', 'booking-1', {});
+        expect(payments.refundCancellation).toHaveBeenCalledWith(
+            'customer-1',
+            'booking-1',
+            null,
+        );
+        payments.refundCancellation.mockClear();
+        repository.lockById.mockResolvedValue(booking({ status: 'active' }));
         await expect(
             service.cancel('customer-1', 'booking-1', {}),
         ).rejects.toBeInstanceOf(ConflictError);
+        expect(payments.refundCancellation).not.toHaveBeenCalled();
         repository.lockById.mockResolvedValue(booking({ customerId: 'other' }));
         await expect(
             service.cancel('customer-1', 'booking-1', {}),
@@ -413,5 +437,15 @@ describe('BookingsService', () => {
         repository.expireDue.mockResolvedValue(['booking-1']);
         await expect(service.expireDue(NOW)).resolves.toEqual(['booking-1']);
         expect(repository.expireDue).toHaveBeenCalledWith(NOW);
+        expect(repository.transitionNoShows).not.toHaveBeenCalled();
+    });
+
+    it('asks the repository to mark no-shows without expiring unpaid rows', async () => {
+        repository.transitionNoShows.mockResolvedValue(['booking-1']);
+        await expect(service.transitionNoShows(NOW)).resolves.toEqual([
+            'booking-1',
+        ]);
+        expect(repository.transitionNoShows).toHaveBeenCalledWith(NOW);
+        expect(repository.expireDue).not.toHaveBeenCalled();
     });
 });

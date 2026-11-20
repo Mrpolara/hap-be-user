@@ -32,6 +32,8 @@
         "seed:discovery-perf": "node --env-file-if-exists=.env dist/scripts/seed-discovery-performance.js",
         "test:discovery-perf": "node --env-file-if-exists=.env dist/scripts/discovery-load-test.js",
         "expire:booking-holds": "node --env-file-if-exists=.env dist/scripts/expire-booking-holds.js",
+        "jobs:no-show": "node --env-file-if-exists=.env dist/scripts/transition-no-shows.js",
+        "jobs:release-deposits": "node --env-file-if-exists=.env dist/scripts/release-deposits.js",
         "erasure:accounts": "node --env-file-if-exists=.env dist/scripts/account-erasure-stub.js",
         "seed:india-tax-rule": "node --env-file-if-exists=.env dist/scripts/seed-india-tax-rule.js"
     },

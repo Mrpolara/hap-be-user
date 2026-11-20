@@ -28,13 +28,15 @@ describe('HAP-007/HAP-008 sensitive logs', () => {
                 phoneE164: '+919876543210',
                 sessionId: 'private-session',
                 accessToken: 'private-token',
+                razorpayKeySecret: 'phase5-key-secret',
+                razorpayWebhookSecret: 'phase5-webhook-secret',
                 err: new Error('private-db-url'),
             },
             'Request failed',
         );
         expect(lines).toHaveLength(1);
         expect(lines.join('')).not.toMatch(
-            /543210|919876543210|private-token|private-session|private-db-url/,
+            /543210|919876543210|private-token|private-session|private-db-url|phase5-key-secret|phase5-webhook-secret/,
         );
         expect(lines[0]).toContain('POST');
     });

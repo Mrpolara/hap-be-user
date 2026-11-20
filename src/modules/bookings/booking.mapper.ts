@@ -1,11 +1,12 @@
+import { fromPaise, toPaise } from '@/common/money/paise';
 import type { Booking } from '@/database/types';
 
 /*
  * Stable booking read model for customer create, list, get, cancel, and the
  * owner list. Dates are startAt and endAt. The vehicle summary is the card
  * fields only: no owner id, registration number, or precise coordinates.
- * amountCharged stays 0.00 until Phase 5 records a captured payment.
- * This mapper does not call a payment provider.
+ * amountCharged is the captured payment total. It stays 0.00 until capture.
+ * A later refund does not reduce it. This mapper does not call a provider.
  */
 export type BookingVehicleSummary = {
     id: string;
@@ -32,7 +33,7 @@ export type BookingView = {
     depositAmount: string;
     totalAmount: string;
     currency: string;
-    amountCharged: '0.00';
+    amountCharged: string;
     paymentDeadlineAt: Date | null;
     cancellationFeeBps: number;
     cancelledAt: Date | null;
@@ -45,6 +46,7 @@ export type BookingView = {
 export function toBookingView(
     booking: Booking,
     vehicle: BookingVehicleSummary,
+    amountCharged = '0.00',
 ): BookingView {
     return {
         id: booking.id,
@@ -69,7 +71,7 @@ export function toBookingView(
         depositAmount: booking.depositAmount,
         totalAmount: booking.totalAmount,
         currency: booking.currency,
-        amountCharged: '0.00',
+        amountCharged: fromPaise(toPaise(amountCharged)),
         paymentDeadlineAt: booking.paymentDeadlineAt,
         cancellationFeeBps: booking.cancellationFeeBps,
         cancelledAt: booking.cancelledAt,

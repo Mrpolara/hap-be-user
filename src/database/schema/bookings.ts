@@ -17,7 +17,7 @@ import {
 
 import { users } from './users';
 import { sql } from 'drizzle-orm';
-import { bookingStatusEnum } from './enums';
+import { bookingStatusEnum, depositStatusEnum } from './enums';
 import { vehicles } from './vehicles';
 
 export const bookings = pgTable(
@@ -125,6 +125,22 @@ export const bookings = pgTable(
         cancellationReason: varchar('cancellation_reason', {
             length: 500,
         }),
+        /*
+         * Set when the customer checks in. The no-show job requires this to
+         * stay null. It is not an inventory signal; status is.
+         */
+        pickedUpAt: timestamp('picked_up_at', { withTimezone: true }),
+        completedAt: timestamp('completed_at', { withTimezone: true }),
+        /*
+         * Set when the owner accepts the returned vehicle. Deposit release
+         * can use this or the snapshotted dispute window. It is not a payout.
+         */
+        vehicleAcceptedAt: timestamp('vehicle_accepted_at', {
+            withTimezone: true,
+        }),
+        depositStatus: depositStatusEnum('deposit_status')
+            .notNull()
+            .default('uncollected'),
 
         status: bookingStatusEnum('status')
             .default('pending_owner_approval')
@@ -170,6 +186,16 @@ export const bookings = pgTable(
         check(
             'bookings_dispute_window_check',
             sql`${table.disputeWindowDaysSnapshot} >= 0`,
+        ),
+        check('bookings_currency_inr_check', sql`${table.currency} = 'INR'`),
+        /*
+         * The charged total is the sum of the ledger lines. extras_amount is
+         * part of the identity and is 0 in v1. Payment capture uses total_amount
+         * and does not add these columns again.
+         */
+        check(
+            'bookings_total_amount_check',
+            sql`${table.totalAmount} = ${table.rentalAmount} + ${table.extrasAmount} + ${table.taxAmount} + ${table.depositAmount}`,
         ),
         // Exclusion constraint bookings_no_overlap is appended in the baseline
         // SQL. drizzle-orm 0.45 has no exclusion-constraint builder.
