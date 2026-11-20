@@ -36,6 +36,7 @@ describe('PaymentsService', () => {
         insertRefund: jest.fn(),
         markRefundSucceeded: jest.fn(),
         markDepositReleased: jest.fn(),
+        resolvedDepositWithheld: jest.fn(),
     };
     const provider = {
         createOrder: jest.fn(),
@@ -163,6 +164,7 @@ describe('PaymentsService', () => {
             status: 'pending',
         });
         repository.markRefundSucceeded.mockResolvedValue({ id: 'refund-1' });
+        repository.resolvedDepositWithheld.mockResolvedValue(null);
         repository.markDepositReleased.mockResolvedValue({ id: 'booking-1' });
         provider.refund.mockResolvedValue({
             providerRefundId: 'rfnd_1',
@@ -177,6 +179,59 @@ describe('PaymentsService', () => {
         });
         expect(repository.insertRefund).toHaveBeenCalledWith(
             expect.objectContaining({ kind: 'deposit', amount: '500.00' }),
+            tx,
+        );
+    });
+
+    it('refunds only the deposit remainder after a resolved withhold', async () => {
+        repository.depositReleaseIds.mockResolvedValue(['booking-1']);
+        repository.lockDepositRelease.mockResolvedValue({
+            id: 'booking-1',
+            status: 'completed',
+            depositAmount: '500.00',
+        });
+        repository.resolvedDepositWithheld.mockResolvedValue('200.00');
+        repository.lockPaymentForRefund.mockResolvedValue({
+            id: 'payment-1',
+            providerPaymentId: 'pay_1',
+            status: 'succeeded',
+        });
+        repository.findRefund.mockResolvedValue(undefined);
+        repository.insertRefund.mockResolvedValue({ id: 'refund-1' });
+        repository.markRefundSucceeded.mockResolvedValue({ id: 'refund-1' });
+        repository.markDepositReleased.mockResolvedValue({ id: 'booking-1' });
+        provider.refund.mockImplementation(
+            (input: { amountPaise: bigint }) => ({
+                providerRefundId: 'rfnd_part',
+                amountPaise: input.amountPaise,
+            }),
+        );
+        await expect(service.releaseDeposits()).resolves.toEqual(['booking-1']);
+        expect(provider.refund).toHaveBeenCalledWith({
+            providerPaymentId: 'pay_1',
+            amountPaise: 30_000n,
+            receipt: 'refund-1',
+        });
+        expect(repository.insertRefund).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'deposit', amount: '300.00' }),
+            tx,
+        );
+    });
+
+    it('marks the deposit released without a refund when the withhold is the full deposit', async () => {
+        repository.depositReleaseIds.mockResolvedValue(['booking-1']);
+        repository.lockDepositRelease.mockResolvedValue({
+            id: 'booking-1',
+            status: 'completed',
+            depositAmount: '500.00',
+        });
+        repository.resolvedDepositWithheld.mockResolvedValue('500.00');
+        repository.markDepositReleased.mockResolvedValue({ id: 'booking-1' });
+        await expect(service.releaseDeposits()).resolves.toEqual(['booking-1']);
+        expect(provider.refund).not.toHaveBeenCalled();
+        expect(repository.insertRefund).not.toHaveBeenCalled();
+        expect(repository.markDepositReleased).toHaveBeenCalledWith(
+            'booking-1',
             tx,
         );
     });

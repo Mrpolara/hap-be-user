@@ -15,7 +15,13 @@ import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
-import { bookings, payments, refunds, vehicles } from '@/database/schema';
+import {
+    bookings,
+    disputes,
+    payments,
+    refunds,
+    vehicles,
+} from '@/database/schema';
 import type { Booking, Payment } from '@/database/types';
 
 import type { BookingVehicleSummary } from '@/modules/bookings/booking.mapper';
@@ -327,6 +333,27 @@ export class PaymentsRepository {
             .where(and(eq(bookings.id, id), eq(bookings.status, 'confirmed')))
             .returning();
         return row;
+    }
+
+    /*
+     * Withheld amount on a resolved dispute. Null means there is no row or
+     * the admin left the column null, which is no damage and a full refund.
+     * Open disputes are excluded by depositReleaseWhere before this read.
+     */
+    async resolvedDepositWithheld(
+        bookingId: string,
+        db: DrizzleDbOrTx,
+    ): Promise<string | null> {
+        const [row] = await db
+            .select({ amount: disputes.depositWithheldAmount })
+            .from(disputes)
+            .where(
+                and(
+                    eq(disputes.bookingId, bookingId),
+                    eq(disputes.status, 'resolved'),
+                ),
+            );
+        return row?.amount ?? null;
     }
 
     async markDepositReleased(

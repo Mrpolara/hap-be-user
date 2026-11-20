@@ -16,6 +16,7 @@ import { FIREBASE_STORAGE } from '@/integrations/firebase/firebase.constants';
 import { TWILIO_CLIENT } from '@/integrations/twilio/twilio.constants';
 import { BookingsService } from '@/modules/bookings/bookings.service';
 import { PaymentsService } from '@/modules/payments/payments.service';
+import { PayoutsService } from '@/modules/payouts/payouts.service';
 import { AccountErasureStub } from '@/modules/users/account-erasure.stub';
 import { UsersService } from '@/modules/users/users.service';
 import { UsersAddressesService } from '@/modules/users/users-addresses/users-addresses.service';
@@ -4065,6 +4066,416 @@ describe('Phase 0 real Postgres security gates', () => {
             fetchMock.mockRestore();
         }
     });
+
+    it('Phase6 pays the rental after the dispute window and freezes money while a dispute is open', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const admin = await loginPhone('9876543212');
+        const subAdmin = await loginPhone('9876543214');
+        await pool.query(
+            `INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin'), ($2, 'sub_admin')`,
+            [admin.user.id, subAdmin.user.id],
+        );
+        await pool.query(
+            'UPDATE vehicles SET security_deposit = 500 WHERE id = $1',
+            [vehicleId],
+        );
+        const ownerDocumentId = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO user_documents (user_id, document_type, storage_key, status)
+                 VALUES ($1, 'identity', 'uat/phase6-owner-identity', 'verified')
+                 RETURNING id`,
+                [owner.user.id],
+            )
+        ).rows[0].id;
+        const customerDocumentId = (
+            await pool.query<{ id: string }>(
+                `INSERT INTO user_documents (user_id, document_type, storage_key, status)
+                 VALUES ($1, 'identity', 'uat/phase6-customer-identity', 'verified')
+                 RETURNING id`,
+                [customer.user.id],
+            )
+        ).rows[0].id;
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation((input: unknown, init?: { body?: unknown }) => {
+                const url = fetchTarget(input);
+                const payload = JSON.parse(fetchPayload(init?.body)) as {
+                    amount?: number;
+                    receipt?: string;
+                };
+                if (url.endsWith('/v1/orders')) {
+                    return Response.json({
+                        id: `order_${payload.receipt}`,
+                        amount: payload.amount,
+                        currency: 'INR',
+                    });
+                }
+                if (url.endsWith('/refund')) {
+                    return Response.json({
+                        id: `rfnd_${payload.receipt}`,
+                        amount: payload.amount,
+                        status: 'processed',
+                    });
+                }
+                return Response.json({ ok: true });
+            });
+        const pay = async (offset: number, key: string) => {
+            const window = futureWindow(offset);
+            const created = await postBooking(
+                customer.accessToken,
+                vehicleId,
+                window.start,
+                window.end,
+                key,
+            );
+            expect(created.statusCode).toBe(201);
+            const bookingId = created.json<{ data: { id: string } }>().data.id;
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                        headers: bearer(owner.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            const order = await app.inject({
+                method: 'POST',
+                url: `/api/v1/bookings/${bookingId}/payment-orders`,
+                headers: {
+                    ...bearer(customer.accessToken),
+                    'idempotency-key': `${key}-pay`,
+                },
+                payload: {},
+            });
+            expect(order.statusCode).toBe(201);
+            const orderId = order.json<{ data: { orderId: string } }>().data
+                .orderId;
+            expect(
+                (
+                    await postWebhook(
+                        paymentEvent(
+                            'payment.captured',
+                            orderId,
+                            `pay_${key}`,
+                            73600,
+                        ),
+                    )
+                ).statusCode,
+            ).toBe(200);
+            return bookingId;
+        };
+        const shiftToNow = (bookingId: string) =>
+            pool.query(
+                `UPDATE bookings
+                 SET start_time = now() - interval '2 hours',
+                     end_time = now() + interval '26 hours'
+                 WHERE id = $1`,
+                [bookingId],
+            );
+        const finish = async (bookingId: string, vehicleOk: boolean) => {
+            await shiftToNow(bookingId);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/bookings/${bookingId}/check-in`,
+                        headers: bearer(customer.accessToken),
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(
+                (
+                    await app.inject({
+                        method: 'POST',
+                        url: `/api/v1/owners/bookings/${bookingId}/complete`,
+                        headers: bearer(owner.accessToken),
+                        payload: { vehicleOk },
+                    })
+                ).statusCode,
+            ).toBe(200);
+        };
+        const ageWindow = (bookingId: string) =>
+            pool.query(
+                `UPDATE bookings SET completed_at = now() - interval '8 days' WHERE id = $1`,
+                [bookingId],
+            );
+        const openDispute = (
+            token: string,
+            bookingId: string,
+            evidenceDocumentIds?: string[],
+        ) =>
+            app.inject({
+                method: 'POST',
+                url: `/api/v1/owners/bookings/${bookingId}/disputes`,
+                headers: bearer(token),
+                payload: {
+                    reason: 'scratch on the panel',
+                    ...(evidenceDocumentIds ? { evidenceDocumentIds } : {}),
+                },
+            });
+        const resolveDispute = (
+            token: string,
+            disputeId: string,
+            payload: Record<string, string>,
+        ) =>
+            app.inject({
+                method: 'POST',
+                url: `/api/v1/admin/disputes/${disputeId}/resolve`,
+                headers: bearer(token),
+                payload,
+            });
+        const payoutRows = (bookingId: string) =>
+            pool.query<{
+                amount: string;
+                item_amount: string;
+                status: string;
+                provider_payout_id: string | null;
+                eligible: boolean;
+                commission_bps_snapshot: number | null;
+            }>(
+                `SELECT p.amount::text AS amount,
+                        i.amount::text AS item_amount,
+                        p.status,
+                        p.provider_payout_id,
+                        p.eligible_at = b.completed_at + (b.dispute_window_days_snapshot * interval '1 day') AS eligible,
+                        b.commission_bps_snapshot
+                 FROM payouts p
+                 JOIN payout_items i ON i.payout_id = p.id
+                 JOIN bookings b ON b.id = i.booking_id
+                 WHERE i.booking_id = $1`,
+                [bookingId],
+            );
+        const depositRefund = (bookingId: string) =>
+            pool.query<{ amount: string }>(
+                `SELECT amount::text AS amount FROM refunds
+                 WHERE booking_id = $1 AND kind = 'deposit'`,
+                [bookingId],
+            );
+        try {
+            const unpaid = await pay(40, 'phase6-unpaid');
+            expect(
+                (await openDispute(owner.accessToken, unpaid)).statusCode,
+            ).toBe(409);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+
+            const accepted = await pay(48, 'phase6-accepted');
+            await finish(accepted, true);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual([
+                accepted,
+            ]);
+            expect((await depositRefund(accepted)).rows).toEqual([
+                { amount: '500.00' },
+            ]);
+            expect(
+                (await openDispute(customer.accessToken, accepted)).statusCode,
+            ).toBe(403);
+            const acceptedOpen = await openDispute(
+                owner.accessToken,
+                accepted,
+                [ownerDocumentId],
+            );
+            expect(acceptedOpen.statusCode).toBe(201);
+            const acceptedDisputeId = acceptedOpen.json<{
+                data: {
+                    id: string;
+                    status: string;
+                    evidenceDocumentIds: string[];
+                };
+            }>().data;
+            expect(acceptedDisputeId.status).toBe('open');
+            expect(acceptedDisputeId.evidenceDocumentIds).toEqual([
+                ownerDocumentId,
+            ]);
+            expect(
+                (
+                    await pool.query<{ status: string }>(
+                        'SELECT status FROM bookings WHERE id = $1',
+                        [accepted],
+                    )
+                ).rows[0].status,
+            ).toBe('completed');
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            expect(
+                (
+                    await resolveDispute(
+                        owner.accessToken,
+                        acceptedDisputeId.id,
+                        {
+                            resolution: 'owner cannot resolve',
+                        },
+                    )
+                ).statusCode,
+            ).toBe(403);
+            expect(
+                (
+                    await resolveDispute(
+                        customer.accessToken,
+                        acceptedDisputeId.id,
+                        { resolution: 'customer cannot resolve' },
+                    )
+                ).statusCode,
+            ).toBe(403);
+            expect(
+                (
+                    await resolveDispute(
+                        admin.accessToken,
+                        acceptedDisputeId.id,
+                        {
+                            resolution: 'withhold after release',
+                            depositWithheldAmount: '10.00',
+                        },
+                    )
+                ).statusCode,
+            ).toBe(409);
+            expect(
+                (
+                    await resolveDispute(
+                        admin.accessToken,
+                        acceptedDisputeId.id,
+                        {
+                            resolution: 'no damage',
+                        },
+                    )
+                ).statusCode,
+            ).toBe(200);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            await ageWindow(accepted);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([accepted]);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            expect((await payoutRows(accepted)).rows).toEqual([
+                {
+                    amount: '200.00',
+                    item_amount: '200.00',
+                    status: 'pending',
+                    provider_payout_id: null,
+                    eligible: true,
+                    commission_bps_snapshot: null,
+                },
+            ]);
+
+            const held = await pay(56, 'phase6-held');
+            await finish(held, false);
+            expect(
+                (
+                    await openDispute(owner.accessToken, held, [
+                        customerDocumentId,
+                    ])
+                ).statusCode,
+            ).toBe(400);
+            const heldOpen = await openDispute(owner.accessToken, held, [
+                ownerDocumentId,
+            ]);
+            expect(heldOpen.statusCode).toBe(201);
+            const heldDisputeId = heldOpen.json<{ data: { id: string } }>().data
+                .id;
+            expect(
+                (await openDispute(owner.accessToken, held)).statusCode,
+            ).toBe(409);
+            await ageWindow(held);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual(
+                [],
+            );
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            expect(
+                (
+                    await resolveDispute(subAdmin.accessToken, heldDisputeId, {
+                        resolution: 'no damage',
+                    })
+                ).statusCode,
+            ).toBe(200);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual([
+                held,
+            ]);
+            expect((await depositRefund(held)).rows).toEqual([
+                { amount: '500.00' },
+            ]);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([held]);
+            expect((await payoutRows(held)).rows[0].amount).toBe('200.00');
+
+            const damage = await pay(64, 'phase6-damage');
+            await finish(damage, false);
+            const damageOpen = await openDispute(owner.accessToken, damage);
+            expect(damageOpen.statusCode).toBe(201);
+            const damageDisputeId = damageOpen.json<{ data: { id: string } }>()
+                .data.id;
+            await ageWindow(damage);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual(
+                [],
+            );
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([]);
+            expect(
+                (
+                    await resolveDispute(
+                        subAdmin.accessToken,
+                        damageDisputeId,
+                        {
+                            resolution: 'panel damage',
+                            depositWithheldAmount: '200.00',
+                            payoutAdjustmentAmount: '50.00',
+                        },
+                    )
+                ).statusCode,
+            ).toBe(200);
+            expect(await app.get(PaymentsService).releaseDeposits()).toEqual([
+                damage,
+            ]);
+            expect((await depositRefund(damage)).rows).toEqual([
+                { amount: '300.00' },
+            ]);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([damage]);
+            expect((await payoutRows(damage)).rows[0]).toMatchObject({
+                amount: '150.00',
+                item_amount: '150.00',
+                status: 'pending',
+                provider_payout_id: null,
+                eligible: true,
+                commission_bps_snapshot: null,
+            });
+
+            const late = await pay(72, 'phase6-late');
+            await finish(late, false);
+            await ageWindow(late);
+            expect(
+                (await openDispute(owner.accessToken, late)).statusCode,
+            ).toBe(409);
+            expect(
+                await app.get(PayoutsService).createEligiblePayouts(),
+            ).toEqual([late]);
+            expect((await payoutRows(late)).rows[0].amount).toBe('200.00');
+            const settings = await pool.query<{
+                commission_bps: number | null;
+            }>('SELECT commission_bps FROM platform_settings WHERE id = 1');
+            expect(settings.rows[0].commission_bps).toBeNull();
+            const payoutCount = await pool.query<{ count: string }>(
+                'SELECT count(*) FROM payout_items',
+            );
+            expect(payoutCount.rows[0].count).toBe('4');
+        } finally {
+            fetchMock.mockRestore();
+        }
+    }, 30000);
 });
 
 describe('HAP-002/HAP-020 production boot', () => {

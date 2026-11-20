@@ -1,8 +1,10 @@
 /*
  * Postgres enums that encode product rules.
  * no_show and disputed were added after the baseline. no_show means a paid
- * booking whose start passed with no check-in. disputed is reserved for a
- * later dispute transition. Neither status holds inventory.
+ * booking whose start passed with no check-in. disputed does not hold
+ * inventory. Phase 6 does not move a booking into disputed: an open disputes
+ * row freezes payout and deposit while the booking stays completed, which is
+ * what those jobs select.
  */
 import { pgEnum } from 'drizzle-orm/pg-core';
 
@@ -36,7 +38,9 @@ export const bookingStatusEnum = pgEnum('booking_status', [
 
 /*
  * Deposit ledger state. uncollected until capture. held after capture.
- * released only after the deposit refund row is recorded. no_show stays held.
+ * released when the release job finishes. A zero deposit or a fully withheld
+ * deposit records no refund row. no_show stays held. An open dispute blocks
+ * the job. The booking status stays completed.
  */
 export const depositStatusEnum = pgEnum('deposit_status', [
     'uncollected',
@@ -57,8 +61,8 @@ export const refundStatusEnum = pgEnum('refund_status', [
 ]);
 
 /*
- * Open disputes block deposit release. Phase 5 does not add an admin UI.
- * A later phase inserts and resolves these rows. The release job only reads.
+ * Open blocks deposit release and payout creation. Resolved allows both.
+ * Null money columns on a resolved row mean no damage.
  */
 export const disputeStatusEnum = pgEnum('dispute_status', ['open', 'resolved']);
 

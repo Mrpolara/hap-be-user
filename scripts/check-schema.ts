@@ -78,6 +78,9 @@ async function main() {
             'vehicle_availability_blocks_time_check',
             'bookings_time_check',
             'favorites_user_id_vehicle_id_pk',
+            'disputes_status_check',
+            'payouts_amount_nonnegative_check',
+            'payout_items_amount_nonnegative_check',
         ]) {
             assert.ok(
                 constraints.some((row) => row.conname === name),

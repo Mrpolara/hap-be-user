@@ -1,6 +1,16 @@
-// src/database/schema/payout-items.ts
-
-import { index, numeric, pgTable, timestamp, uuid } from 'drizzle-orm/pg-core';
+/*
+ * One booking belongs to at most one payout. The unique booking_id is the
+ * backstop that stops a second payout job from paying the same rental twice.
+ */
+import { sql } from 'drizzle-orm';
+import {
+    check,
+    index,
+    numeric,
+    pgTable,
+    timestamp,
+    uuid,
+} from 'drizzle-orm/pg-core';
 
 import { bookings } from './bookings';
 import { payouts } from './payouts';
@@ -36,7 +46,10 @@ export const payoutItems = pgTable(
     },
     (table) => [
         index('payout_items_payout_id_idx').on(table.payoutId),
-
         index('payout_items_booking_id_idx').on(table.bookingId),
+        check(
+            'payout_items_amount_nonnegative_check',
+            sql`${table.amount} >= 0`,
+        ),
     ],
 );

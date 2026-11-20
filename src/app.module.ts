@@ -24,6 +24,8 @@ import { AdminModule } from './modules/admin/admin.module';
 import { VehiclesModule } from './modules/vehicles/vehicles.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { DisputesModule } from './modules/disputes/disputes.module';
+import { PayoutsModule } from './modules/payouts/payouts.module';
 
 @Module({
     imports: [
@@ -52,6 +54,8 @@ import { PaymentsModule } from './modules/payments/payments.module';
         VehiclesModule,
         BookingsModule,
         PaymentsModule,
+        DisputesModule,
+        PayoutsModule,
     ],
 
     providers: [

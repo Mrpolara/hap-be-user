@@ -15,3 +15,4 @@ export * from './vehicle-extras-features';
 export * from './vehicle-images';
 export * from './vehicles';
 export * from './bookings';
+export * from './disputes';

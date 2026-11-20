@@ -1,6 +1,12 @@
-// src/database/schema/payouts.ts
-
+/*
+ * Owner payout batch. v1 inserts one row per eligible booking.
+ * eligible_at is completed_at plus the booking dispute-window snapshot, copied
+ * at insert time. It is not vehicle_accepted_at. Amount is the owner rental
+ * share and is never negative. Commission is not a column on this table.
+ */
+import { sql } from 'drizzle-orm';
 import {
+    check,
     index,
     numeric,
     pgTable,
@@ -30,6 +36,12 @@ export const payouts = pgTable(
         periodEnd: timestamp('period_end', {
             withTimezone: true,
         }).notNull(),
+
+        /*
+         * Window end used for this payout. Nullable only so existing rows
+         * survive the additive migration. The payout job always sets it.
+         */
+        eligibleAt: timestamp('eligible_at', { withTimezone: true }),
 
         amount: numeric('amount', {
             precision: 12,
@@ -61,7 +73,7 @@ export const payouts = pgTable(
     },
     (table) => [
         index('payouts_owner_id_idx').on(table.ownerId),
-
         index('payouts_status_idx').on(table.status),
+        check('payouts_amount_nonnegative_check', sql`${table.amount} >= 0`),
     ],
 );

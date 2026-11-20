@@ -34,6 +34,7 @@
         "expire:booking-holds": "node --env-file-if-exists=.env dist/scripts/expire-booking-holds.js",
         "jobs:no-show": "node --env-file-if-exists=.env dist/scripts/transition-no-shows.js",
         "jobs:release-deposits": "node --env-file-if-exists=.env dist/scripts/release-deposits.js",
+        "jobs:create-payouts": "node --env-file-if-exists=.env dist/scripts/create-payouts.js",
         "erasure:accounts": "node --env-file-if-exists=.env dist/scripts/account-erasure-stub.js",
         "seed:india-tax-rule": "node --env-file-if-exists=.env dist/scripts/seed-india-tax-rule.js"
     },

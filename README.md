@@ -274,8 +274,29 @@ which were never checked in to `no_show`. It does not refund rental or deposit
 and it does not expire unpaid bookings. `npm run jobs:release-deposits`
 refunds a held deposit after `completed` when the owner accepted the vehicle,
 or when the booking's dispute-window snapshot has elapsed and no dispute is
-`open`. It does not refund a `no_show` deposit and it does not take a
-cancellation fee from the deposit. There is no dispute admin API in this phase.
+`open`. A resolved dispute with a null or zero withhold, including a row
+resolved with no amounts, refunds the full deposit. A positive withhold
+refunds only the remainder and is not added to the owner payout. It does not
+refund a `no_show` deposit and it does not take a cancellation fee from the
+deposit.
+
+`POST /api/v1/owners/bookings/:id/disputes` lets the vehicle owner open one
+dispute after `completed` while that booking's dispute window is still open.
+The booking row is locked in that transaction. An open dispute blocks deposit
+release and payout creation. A customer receives 403. A second dispute or a
+closed window is rejected. The booking stays `completed`.
+
+`POST /api/v1/admin/disputes/:id/resolve` is limited to `platform_admin` and
+`sub_admin` loaded from the database. It records the resolution and optional
+deposit withhold and rental adjustment.
+
+`npm run jobs:create-payouts` creates one pending payout and one payout item
+when the booking is `completed`, `completed_at` plus
+`dispute_window_days_snapshot` has elapsed, and no dispute is open.
+`vehicle_accepted_at` does not make a payout eligible. The amount is the
+rental snapshot minus a resolved payout adjustment. Commission is not
+deducted and Razorpay fees are not charged to the owner.
+`FUTURE(HAP-commission)` marks that calculation. `commission_bps` stays unused.
 
 Run the expiry command about once a minute outside the API process:
 

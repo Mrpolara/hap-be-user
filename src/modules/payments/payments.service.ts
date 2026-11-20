@@ -11,6 +11,7 @@ import {
     ValidationError,
 } from '@/common/exceptions/domain.exception';
 import { fromPaise, toPaise } from '@/common/money/paise';
+import { depositReleasePaise } from '@/common/money/payout';
 import { cancellationRefund } from '@/common/money/refund';
 import { postgresUniqueViolation } from '@/common/persistence/postgres-error';
 import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
@@ -257,7 +258,9 @@ export class PaymentsService {
      * Releases held deposits for completed bookings. Owner acceptance
      * qualifies at once. Otherwise the booking's own dispute window must
      * have elapsed and no dispute row may be open. The refund is the deposit
-     * amount only. no_show rows are not selected.
+     * minus a resolved withhold. Null or zero withhold refunds the full
+     * deposit, including a Phase 5 resolve that set no amounts. no_show rows
+     * are not selected. This does not pay the owner.
      */
     async releaseDeposits(now = new Date()): Promise<string[]> {
         const ids = await this.payments.depositReleaseIds(now);
@@ -273,8 +276,15 @@ export class PaymentsService {
         return this.database.transaction(async (tx) => {
             const booking = await this.payments.lockDepositRelease(id, now, tx);
             if (!booking || booking.status !== 'completed') return false;
-            const depositPaise = toPaise(booking.depositAmount);
-            if (depositPaise > 0n) {
+            const withheld = await this.payments.resolvedDepositWithheld(
+                id,
+                tx,
+            );
+            const refundPaise = depositReleasePaise({
+                depositAmount: booking.depositAmount,
+                depositWithheldAmount: withheld,
+            });
+            if (refundPaise > 0n) {
                 const payment = await this.payments.lockPaymentForRefund(
                     id,
                     tx,
@@ -282,7 +292,7 @@ export class PaymentsService {
                 if (!payment?.providerPaymentId) {
                     throw new PersistenceInvariantException();
                 }
-                await this.refundLine(payment, id, 'deposit', depositPaise, tx);
+                await this.refundLine(payment, id, 'deposit', refundPaise, tx);
             }
             const updated = await this.payments.markDepositReleased(id, tx);
             return Boolean(updated);
