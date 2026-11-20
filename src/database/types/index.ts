@@ -16,3 +16,5 @@ export * from './vehicle-images';
 export * from './vehicles';
 export * from './bookings';
 export * from './disputes';
+export * from './favorites';
+export * from './vehicle-reviews';

@@ -122,8 +122,14 @@ Verify-OTP returns `data.user`, `roles`, `isNewUser`, `isOnboarded`, `accessToke
 and `refreshToken`. The legacy `customer` object and customer profile/address/
 document routes were removed with approval because the app is unreleased.
 Use `GET/PATCH /api/v1/users/me` and `GET/POST /api/v1/users/me/addresses` and
-`/api/v1/users/me/documents`. The existing authenticated booking-list route
-remains `/api/v1/customers/bookings`; no booking-creation flow is implemented.
+`/api/v1/users/me/documents`. Customer favorites:
+`GET/POST /api/v1/favorites` and `DELETE /api/v1/favorites/:vehicleId`. Reviews:
+`POST/PATCH /api/v1/bookings/:bookingId/review` (create after completion; edit
+only; no customer delete). `POST /api/v1/admin/reviews/:id/hide` soft-hides a
+review for `platform_admin` and `sub_admin`. Hidden rows stay stored and leave
+the public rating aggregate. `sort=rating_desc` is optional on discovery.
+The authenticated booking-list alias remains
+`/api/v1/customers/bookings`; canonical booking routes live under `/api/v1/bookings`.
 Phone response fields are derived from the single stored `phone_e164` value.
 
 ## Release migrations

@@ -1,6 +1,6 @@
 /*
  * One favorite per user and vehicle.
- * Discovery reads this table. Add, remove, and list stay in Phase 7.
+ * Discovery reads this table. Add, remove, and list use the favorites module.
  * onDelete restrict keeps a user or vehicle row from disappearing while a
  * favorite still points at it. An erasure job has to remove these rows first.
  */

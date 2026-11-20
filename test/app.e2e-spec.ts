@@ -2658,9 +2658,16 @@ describe('Phase 0 real Postgres security gates', () => {
         );
         await pool.query(
             `INSERT INTO vehicle_reviews (booking_id, vehicle_id, customer_id, rating)
-             VALUES ($1, $2, $3, 4), ($4, $2, $3, 1)`,
-            [completedId, activeId, customer.user.id, ignoredId],
+             VALUES ($1, $2, $3, 4)`,
+            [completedId, activeId, customer.user.id],
         );
+        await expect(
+            pool.query(
+                `INSERT INTO vehicle_reviews (booking_id, vehicle_id, customer_id, rating)
+                 VALUES ($1, $2, $3, 1)`,
+                [ignoredId, activeId, customer.user.id],
+            ),
+        ).rejects.toMatchObject({ code: '23514' });
         await pool.query(
             'INSERT INTO favorites (user_id, vehicle_id) VALUES ($1, $2)',
             [customer.user.id, activeId],
@@ -4475,6 +4482,412 @@ describe('Phase 0 real Postgres security gates', () => {
         } finally {
             fetchMock.mockRestore();
         }
+    }, 30000);
+
+    it('Phase7 favorites, reviews, rating_desc, and review integrity trigger', async () => {
+        const { customer, owner, vehicleId } = await phase4Fixture();
+        const stranger = await loginPhone('9876543299');
+        const fetchMock = jest
+            .spyOn(globalThis, 'fetch')
+            .mockImplementation((input: unknown, init?: { body?: unknown }) => {
+                const url = fetchTarget(input);
+                const payload = JSON.parse(fetchPayload(init?.body)) as {
+                    amount?: number;
+                    receipt?: string;
+                };
+                if (url.endsWith('/v1/orders')) {
+                    return Response.json({
+                        id: `order_${payload.receipt}`,
+                        amount: payload.amount,
+                        currency: 'INR',
+                    });
+                }
+                return Response.json({ ok: true });
+            });
+
+        const addFavorite = await app.inject({
+            method: 'POST',
+            url: '/api/v1/favorites',
+            headers: bearer(customer.accessToken),
+            payload: { vehicleId },
+        });
+        expect(addFavorite.statusCode).toBe(201);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/favorites',
+                    headers: bearer(customer.accessToken),
+                    payload: { vehicleId },
+                })
+            ).statusCode,
+        ).toBe(409);
+        const list = await app.inject({
+            method: 'GET',
+            url: '/api/v1/favorites',
+            headers: bearer(customer.accessToken),
+        });
+        expect(list.statusCode).toBe(200);
+        expect(
+            list.json<{ data: Array<{ vehicleId: string }> }>().data,
+        ).toEqual(
+            expect.arrayContaining([expect.objectContaining({ vehicleId })]),
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: '/api/v1/favorites',
+                    headers: bearer(stranger.accessToken),
+                })
+            ).json<{ data: unknown[] }>().data,
+        ).toEqual([]);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/vehicles/${vehicleId}`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).json<{ data: { isFavorite: boolean } }>().data.isFavorite,
+        ).toBe(true);
+        expect(
+            (
+                await app.inject({
+                    method: 'DELETE',
+                    url: `/api/v1/favorites/${vehicleId}`,
+                    headers: bearer(stranger.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+        expect(
+            (
+                await app.inject({
+                    method: 'DELETE',
+                    url: `/api/v1/favorites/${vehicleId}`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/vehicles/${vehicleId}`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).json<{ data: { isFavorite: boolean } }>().data.isFavorite,
+        ).toBe(false);
+        await pool.query(
+            `UPDATE vehicles SET status = 'inactive' WHERE id = $1`,
+            [vehicleId],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: '/api/v1/favorites',
+                    headers: bearer(customer.accessToken),
+                    payload: { vehicleId },
+                })
+            ).statusCode,
+        ).toBe(404);
+        await pool.query(
+            `UPDATE vehicles SET status = 'active' WHERE id = $1`,
+            [vehicleId],
+        );
+
+        const window = futureWindow(200);
+        const created = await postBooking(
+            customer.accessToken,
+            vehicleId,
+            window.start,
+            window.end,
+            'phase7-review',
+        );
+        expect(created.statusCode).toBe(201);
+        const bookingId = created.json<{ data: { id: string } }>().data.id;
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(customer.accessToken),
+                    payload: { rating: 5, comment: 'too early' },
+                })
+            ).statusCode,
+        ).toBe(409);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/bookings/${bookingId}/approve`,
+                    headers: bearer(owner.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        const order = await app.inject({
+            method: 'POST',
+            url: `/api/v1/bookings/${bookingId}/payment-orders`,
+            headers: {
+                ...bearer(customer.accessToken),
+                'idempotency-key': 'phase7-review-pay',
+            },
+            payload: {},
+        });
+        expect(order.statusCode).toBe(201);
+        const orderId = order.json<{ data: { orderId: string } }>().data
+            .orderId;
+        expect(
+            (
+                await postWebhook(
+                    paymentEvent(
+                        'payment.captured',
+                        orderId,
+                        'pay_phase7_review',
+                        23600,
+                    ),
+                )
+            ).statusCode,
+        ).toBe(200);
+        await pool.query(
+            `UPDATE bookings
+             SET start_time = now() - interval '2 hours',
+                 end_time = now() + interval '26 hours'
+             WHERE id = $1`,
+            [bookingId],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/bookings/${bookingId}/check-in`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/owners/bookings/${bookingId}/complete`,
+                    headers: bearer(owner.accessToken),
+                    payload: { vehicleOk: true },
+                })
+            ).statusCode,
+        ).toBe(200);
+        const reviewed = await app.inject({
+            method: 'POST',
+            url: `/api/v1/bookings/${bookingId}/review`,
+            headers: bearer(customer.accessToken),
+            payload: { rating: 4, comment: ' smooth ride ' },
+        });
+        expect(reviewed.statusCode).toBe(201);
+        expect(
+            reviewed.json<{ data: { rating: number; comment: string } }>().data,
+        ).toMatchObject({
+            rating: 4,
+            comment: 'smooth ride',
+        });
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(customer.accessToken),
+                    payload: { rating: 3 },
+                })
+            ).statusCode,
+        ).toBe(409);
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(customer.accessToken),
+                    payload: { rating: 5 },
+                })
+            ).json<{ data: { rating: number } }>().data.rating,
+        ).toBe(5);
+        const reviewId = reviewed.json<{ data: { id: string } }>().data.id;
+        expect(
+            (
+                await app.inject({
+                    method: 'DELETE',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(customer.accessToken),
+                })
+            ).statusCode,
+        ).toBe(404);
+        const admin = await loginPhone('9876543298');
+        await pool.query(
+            `INSERT INTO user_roles (user_id, role) VALUES ($1, 'platform_admin')`,
+            [admin.user.id],
+        );
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/reviews/${reviewId}/hide`,
+                    headers: bearer(stranger.accessToken),
+                })
+            ).statusCode,
+        ).toBe(403);
+        const hidden = await app.inject({
+            method: 'POST',
+            url: `/api/v1/admin/reviews/${reviewId}/hide`,
+            headers: bearer(admin.accessToken),
+        });
+        expect(hidden.statusCode).toBe(200);
+        expect(
+            hidden.json<{ data: { hiddenAt: string | null } }>().data.hiddenAt,
+        ).toEqual(expect.any(String));
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/admin/reviews/${reviewId}/hide`,
+                    headers: bearer(admin.accessToken),
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/vehicles/${vehicleId}`,
+                })
+            ).json<{ data: { rating: number; ratingCount: number } }>().data,
+        ).toMatchObject({ rating: 0, ratingCount: 0 });
+        expect(
+            (
+                await app.inject({
+                    method: 'PATCH',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(customer.accessToken),
+                    payload: { rating: 1 },
+                })
+            ).statusCode,
+        ).toBe(200);
+        expect(
+            (
+                await app.inject({
+                    method: 'GET',
+                    url: `/api/v1/vehicles/${vehicleId}`,
+                })
+            ).json<{ data: { rating: number; ratingCount: number } }>().data,
+        ).toMatchObject({ rating: 0, ratingCount: 0 });
+        expect(
+            (
+                await app.inject({
+                    method: 'POST',
+                    url: `/api/v1/bookings/${bookingId}/review`,
+                    headers: bearer(stranger.accessToken),
+                    payload: { rating: 1 },
+                })
+            ).statusCode,
+        ).toBe(404);
+        const pendingId = (
+            await postBooking(
+                customer.accessToken,
+                vehicleId,
+                futureWindow(210).start,
+                futureWindow(210).end,
+                'phase7-trigger',
+            )
+        ).json<{ data: { id: string } }>().data.id;
+        await expect(
+            pool.query(
+                `INSERT INTO vehicle_reviews (booking_id, vehicle_id, customer_id, rating)
+                 VALUES ($1, $2, $3, 2)`,
+                [pendingId, vehicleId, customer.user.id],
+            ),
+        ).rejects.toMatchObject({ code: '23514' });
+
+        const ratingCity = await insertCity(`phase7-rating-${randomUUID()}`);
+        const lowId = randomUUID();
+        const midId = randomUUID();
+        const highId = randomUUID();
+        const regBase = randomUUID()
+            .replaceAll('-', '')
+            .slice(0, 6)
+            .toUpperCase();
+        await pool.query(
+            `INSERT INTO vehicles (id, owner_id, brand, model, registration_number, manufacturing_year, seating_capacity, status, color, daily_rate, security_deposit, latitude, longitude, vehicle_type, transmission, fuel_type, area, city_id, created_at)
+             VALUES
+             ($1, $2, 'Low', 'Rate', $3, 2024, 2, 'active', 'Red', 100, 0, 23.03, 72.57, 'bike', 'manual', 'petrol', 'Area', $4, TIMESTAMPTZ '2026-01-01T00:00:00Z'),
+             ($5, $2, 'Mid', 'Rate', $6, 2024, 2, 'active', 'Red', 100, 0, 23.03, 72.57, 'bike', 'manual', 'petrol', 'Area', $4, TIMESTAMPTZ '2026-01-02T00:00:00Z'),
+             ($7, $2, 'High', 'Rate', $8, 2024, 2, 'active', 'Red', 100, 0, 23.03, 72.57, 'bike', 'manual', 'petrol', 'Area', $4, TIMESTAMPTZ '2026-01-03T00:00:00Z')`,
+            [
+                lowId,
+                owner.user.id,
+                `GJ7${regBase}A`,
+                ratingCity,
+                midId,
+                `GJ7${regBase}B`,
+                highId,
+                `GJ7${regBase}C`,
+            ],
+        );
+        const seedReview = async (
+            vehicle: string,
+            rating: number,
+            suffix: string,
+        ) => {
+            const booking = randomUUID();
+            await pool.query(
+                `INSERT INTO bookings (id, customer_id, vehicle_id, start_time, end_time, total_amount, rental_amount, extras_amount, tax_amount, deposit_amount, status)
+                 VALUES ($1, $2, $3, TIMESTAMPTZ '2026-02-01T00:00:00Z', TIMESTAMPTZ '2026-02-03T00:00:00Z', 100, 100, 0, 0, 0, 'completed')`,
+                [booking, customer.user.id, vehicle],
+            );
+            await pool.query(
+                `INSERT INTO vehicle_reviews (booking_id, vehicle_id, customer_id, rating)
+                 VALUES ($1, $2, $3, $4)`,
+                [booking, vehicle, customer.user.id, rating],
+            );
+            return suffix;
+        };
+        await seedReview(lowId, 2, 'low');
+        await seedReview(midId, 4, 'mid');
+        await seedReview(highId, 5, 'high');
+
+        const ratingPage = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles?cityId=${ratingCity}&sort=rating_desc&limit=2`,
+        });
+        expect(ratingPage.statusCode).toBe(200);
+        const firstPage = ratingPage.json<{
+            data: {
+                vehicles: Array<{ id: string; rating: number }>;
+                nextCursor: string | null;
+            };
+        }>().data;
+        expect(firstPage.vehicles.map((vehicle) => vehicle.id)).toEqual([
+            highId,
+            midId,
+        ]);
+        const ratingCursor = firstPage.nextCursor;
+        expect(ratingCursor).toBeTruthy();
+        const secondPage = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles?cityId=${ratingCity}&sort=rating_desc&limit=2&cursor=${encodeURIComponent(ratingCursor!)}`,
+        });
+        expect(
+            secondPage.json<{ data: { vehicles: Array<{ id: string }> } }>()
+                .data.vehicles[0]?.id,
+        ).toBe(lowId);
+        const anonymous = await app.inject({
+            method: 'GET',
+            url: `/api/v1/vehicles/${highId}`,
+        });
+        expect(
+            anonymous.json<{ data: Record<string, unknown> }>().data,
+        ).not.toHaveProperty('isFavorite');
+        expect(
+            anonymous.json<{ data: { rating: number; ratingCount: number } }>()
+                .data,
+        ).toMatchObject({ rating: 5, ratingCount: 1 });
+        fetchMock.mockRestore();
     }, 30000);
 });
 

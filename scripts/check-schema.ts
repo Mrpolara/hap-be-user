@@ -78,6 +78,8 @@ async function main() {
             'vehicle_availability_blocks_time_check',
             'bookings_time_check',
             'favorites_user_id_vehicle_id_pk',
+            'vehicle_reviews_rating_check',
+            'vehicle_reviews_hidden_pair_check',
             'disputes_status_check',
             'payouts_amount_nonnegative_check',
             'payout_items_amount_nonnegative_check',
@@ -108,6 +110,7 @@ async function main() {
             'vehicle_images_vehicle_id_sort_order_idx',
             'vehicle_extras_features_vehicle_id_extra_feature_id_idx',
             'booking_extras_booking_id_extra_feature_id_idx',
+            'vehicle_reviews_booking_id_idx',
         ]) {
             assert.ok(
                 indexes.some(
@@ -155,6 +158,7 @@ async function main() {
                     "'active'",
                 ],
             ],
+            ['vehicle_reviews_booking_id_idx', ['(booking_id)']],
         ] as const) {
             const definition = indexes.find(
                 (row) => row.indexname === name,
@@ -208,6 +212,7 @@ async function main() {
             ['booking_extras', 'extra_feature_id', 'master_features', 'id'],
             ['favorites', 'user_id', 'users', 'id'],
             ['favorites', 'vehicle_id', 'vehicles', 'id'],
+            ['vehicle_reviews', 'hidden_by', 'users', 'id'],
         ]) {
             assert.ok(
                 foreignKeys.some(
@@ -238,6 +243,14 @@ async function main() {
              JOIN pg_attribute ta ON ta.attrelid=c.confrelid AND ta.attnum=k.target_key
              WHERE c.contype='f' AND c.connamespace='public'::regnamespace
              GROUP BY c.oid, c.conname, c.conrelid, c.confrelid`,
+        );
+        const { rows: reviewTriggers } = await pool.query<{ tgname: string }>(
+            `SELECT tgname FROM pg_trigger WHERE tgname = 'vehicle_reviews_booking_eligibility_trg' AND NOT tgisinternal`,
+        );
+        assert.equal(
+            reviewTriggers.length,
+            1,
+            'vehicle_reviews eligibility trigger is missing',
         );
         for (const check of orphanChecks) {
             const { rows } = await pool.query<{ count: string }>(check.query);

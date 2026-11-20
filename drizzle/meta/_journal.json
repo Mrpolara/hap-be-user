@@ -50,6 +50,20 @@
       "when": 1795122000000,
       "tag": "0006_payouts_disputes",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795124000000,
+      "tag": "0007_vehicle_reviews_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795126000000,
+      "tag": "0008_review_soft_hide",
+      "breakpoints": true
     }
   ]
 }

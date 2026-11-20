@@ -178,6 +178,7 @@ export class VehiclesService {
      * pending_payment, pending_owner_approval, confirmed, or active booking.
      * payment_deadline_at does not free a row. hold_expires_at is unused.
      * The favorites left join runs only for an authenticated viewer.
+     * Hidden reviews stay stored and are left out of the rating aggregate.
      * The cursor predicate is applied after the filter so the signature
      * covers the sort key the client already received.
      */
@@ -268,7 +269,7 @@ export class VehiclesService {
             LEFT JOIN (
                 SELECT r.vehicle_id, round(avg(r.rating)::numeric, 2) AS rating, count(*) AS rating_count
                 FROM vehicle_reviews r JOIN bookings rb ON rb.id = r.booking_id
-                WHERE rb.status = 'completed' AND rb.vehicle_id = r.vehicle_id AND rb.customer_id = r.customer_id
+                WHERE rb.status = 'completed' AND rb.vehicle_id = r.vehicle_id AND rb.customer_id = r.customer_id AND r.hidden_at IS NULL
                 GROUP BY r.vehicle_id
             ) ratings ON ratings.vehicle_id = v.id
             ${favoriteJoin}

@@ -26,6 +26,8 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { DisputesModule } from './modules/disputes/disputes.module';
 import { PayoutsModule } from './modules/payouts/payouts.module';
+import { FavoritesModule } from './modules/favorites/favorites.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 
 @Module({
     imports: [
@@ -56,6 +58,8 @@ import { PayoutsModule } from './modules/payouts/payouts.module';
         PaymentsModule,
         DisputesModule,
         PayoutsModule,
+        FavoritesModule,
+        ReviewsModule,
     ],
 
     providers: [

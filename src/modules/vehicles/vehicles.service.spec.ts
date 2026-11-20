@@ -134,6 +134,22 @@ describe('VehiclesService discovery SQL', () => {
         );
     });
 
+    it('keeps rating_desc optional and drops hidden reviews from the aggregate', async () => {
+        await service.list({ sort: 'rating_desc' });
+        expect(query).toHaveBeenCalledWith(
+            expect.stringContaining('rating::numeric DESC, id DESC'),
+            expect.any(Array),
+        );
+        expect(query).toHaveBeenCalledWith(
+            expect.stringContaining('r.hidden_at IS NULL'),
+            expect.any(Array),
+        );
+        expect(query).toHaveBeenCalledWith(
+            expect.not.stringContaining('LEFT JOIN favorites'),
+            expect.any(Array),
+        );
+    });
+
     it('does not find a vehicle outside the active public set', async () => {
         query.mockResolvedValue({ rows: [] });
         await expect(service.findOne(storedRow().id)).rejects.toBeInstanceOf(
