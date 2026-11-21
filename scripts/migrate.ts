@@ -9,6 +9,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
 import pino from 'pino';
 
+import {
+    grantRuntimePrivileges,
+    runtimeRoleFromDatabaseUrl,
+} from '../src/database/runtime-grants';
+
 const logger = pino();
 
 const REQUIRED_EXTENSIONS = ['btree_gist', 'cube', 'earthdistance'] as const;
@@ -54,6 +59,12 @@ export async function runMigrations(pool: Pool): Promise<void> {
         try {
             await ensureMigrationExtensions(client);
             await migrate(drizzle(client), { migrationsFolder: './drizzle' });
+            const runtimeRole = runtimeRoleFromDatabaseUrl(
+                process.env.DATABASE_URL,
+            );
+            if (runtimeRole) {
+                await grantRuntimePrivileges(client, runtimeRole);
+            }
         } finally {
             await client.query(
                 "SELECT pg_advisory_unlock(hashtextextended('hap-be:migrations', 0))",

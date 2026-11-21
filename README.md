@@ -164,8 +164,12 @@ The default Docker target is `production` and its command is
 `node dist/src/main.js`.
 
 Use a migration role with DDL privileges and a separate least-privilege runtime
-role. Production grants and deployment configuration have not been verified.
-No production database has been reset. `earthdistance` is not a trusted
+role. `npm run migrate` grants that runtime role (`DATABASE_URL` username)
+`USAGE` on `public` and `SELECT`, `INSERT`, `UPDATE`, `DELETE` on every table
+it owns, plus sequence usage. It does not grant DDL. `npm run schema:check`
+connects as the runtime role, so it fails with `permission denied for table
+users` until that grant has run. No production database has been reset.
+`earthdistance` is not a trusted
 extension. `CREATE EXTENSION IF NOT EXISTS earthdistance` succeeds for
 `hap_migrator` only after a superuser has created it in that database.
 Dropping `public` drops the extension. Do not drop it unless a superuser
@@ -178,8 +182,8 @@ CREATE EXTENSION IF NOT EXISTS earthdistance;
 ```
 
 `hap_phase0_test` on `127.0.0.1` was rebuilt from `drizzle/0000_baseline.sql`
-while keeping `earthdistance`. `hap_development` was emptied and cannot be
-migrated until a superuser runs the statement above on that database, then:
+while keeping `earthdistance`. `hap_development` can be migrated after a
+superuser has created `earthdistance` there. Then:
 
 ```sh
 npm run build
