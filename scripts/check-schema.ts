@@ -105,7 +105,7 @@ async function main() {
             'payments_provider_payment_id_idx',
             'payments_idempotency_key_idx',
             'cities_slug_idx',
-            'cities_name_state_idx',
+            'cities_name_state_country_idx',
             'master_features_name_idx',
             'vehicle_images_vehicle_id_sort_order_idx',
             'vehicle_extras_features_vehicle_id_extra_feature_id_idx',
@@ -141,7 +141,10 @@ async function main() {
                 ['(vehicle_id)', 'WHERE is_primary'],
             ],
             ['users_email_idx', ['lower(']],
-            ['cities_name_state_idx', ['lower(', ', state)']],
+            [
+                'cities_name_state_country_idx',
+                ['lower(', ', state', 'country_code'],
+            ],
             ['master_features_name_idx', ['lower(']],
             [
                 'payments_provider_payment_id_idx',

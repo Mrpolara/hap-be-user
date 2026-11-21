@@ -100,7 +100,15 @@ behind a proxy; the default is `false`. Wildcards and trust-all are rejected.
 Swagger is available at `/api/docs` outside production and disabled in production.
 All application routes require authentication except OTP send/verify, refresh,
 health, public vehicle discovery (`GET /api/v1/vehicles` and
-`GET /api/v1/vehicles/:id`), and `POST /api/v1/payments/razorpay/webhook`.
+`GET /api/v1/vehicles/:id`), the location catalog
+(`GET /api/v1/locations/countries`, `.../states`, and `.../cities`), and
+`POST /api/v1/payments/razorpay/webhook`.
+`POST /api/v1/locations/cities` requires a bearer token. It accepts
+`countryCode`, `stateCode`, and `city` from that catalog and returns the
+stored `cities.id` used by vehicle create. `GET /api/v1/admin/documents`
+lists KYC documents for `platform_admin` (pending and under review when
+`status` is omitted). `GET /api/v1/admin/disputes` lists disputes for
+`platform_admin` and `sub_admin` (open when `status` is omitted).
 The webhook is public and accepts a body only after the Razorpay signature
 matches the raw bytes and `RAZORPAY_WEBHOOK_SECRET`. A bearer token on discovery is optional. When it
 is valid, each vehicle includes `isFavorite`. Anonymous responses include

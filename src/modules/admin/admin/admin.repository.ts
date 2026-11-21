@@ -1,8 +1,13 @@
-import { Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 
-import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
+import { DRIZZLE_DB } from '@/database/database.constants';
+import type {
+    DrizzleDb,
+    DrizzleDbOrTx,
+} from '@/database/database-drizzle.types';
 import { auditLogs, userDocuments } from '@/database/schema';
+import type { DocumentStatus, UserDocument } from '@/database/types';
 
 /*
  * Persistence for admin document decisions.
@@ -10,6 +15,20 @@ import { auditLogs, userDocuments } from '@/database/schema';
  */
 @Injectable()
 export class AdminRepository {
+    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
+
+    /*
+     * Review queue. The caller chooses the statuses. Newest submissions first.
+     * This read does not write verified_at or any other retention anchor.
+     */
+    async listDocuments(statuses: DocumentStatus[]): Promise<UserDocument[]> {
+        return this.db
+            .select()
+            .from(userDocuments)
+            .where(inArray(userDocuments.status, statuses))
+            .orderBy(desc(userDocuments.createdAt));
+    }
+
     /*
      * Updates one reviewable document and writes the matching audit row.
      * The caller supplies the service transaction. Zero rows means the document

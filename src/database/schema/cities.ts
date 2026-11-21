@@ -26,9 +26,14 @@ export const cities = pgTable(
     },
     (table) => [
         uniqueIndex('cities_slug_idx').on(table.slug),
-        uniqueIndex('cities_name_state_idx').on(
+        /*
+         * Same city and state names can exist in two countries. The catalog
+         * resolve path upserts on this triple, not on name and state alone.
+         */
+        uniqueIndex('cities_name_state_country_idx').on(
             sql`lower(${table.name})`,
             table.state,
+            table.countryCode,
         ),
         check(
             'cities_latitude_check',

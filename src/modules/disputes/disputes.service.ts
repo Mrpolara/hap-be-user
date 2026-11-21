@@ -37,6 +37,15 @@ export class DisputesService {
      * insert. A payout item or an existing dispute row rejects the open.
      * Customers are rejected by the owner role before this method runs.
      */
+    /*
+     * Admin queue. Omitting status returns open disputes. Resolved rows are
+     * available with status=resolved. Evidence ids stay document refs.
+     */
+    async list(status: 'open' | 'resolved' = 'open'): Promise<DisputeView[]> {
+        const rows = await this.disputes.listByStatus(status);
+        return rows.map((row) => toDisputeView(row));
+    }
+
     async open(
         ownerId: string,
         bookingId: string,

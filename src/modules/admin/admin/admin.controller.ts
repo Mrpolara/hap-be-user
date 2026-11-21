@@ -1,11 +1,20 @@
 import { apiSuccess } from '@/common/http/api-envelope';
-import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+    Body,
+    Controller,
+    Get,
+    Param,
+    ParseUUIDPipe,
+    Post,
+    Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 
 import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
+import { ListAdminDocumentsQueryDto } from '../dto/list-admin-documents.query.dto';
 import { ReviewUserDocumentRequestDto } from '../dto/review-user-document.request.dto';
 import { AdminService } from './admin.service';
 
@@ -19,6 +28,19 @@ import { AdminService } from './admin.service';
 @Controller({ path: 'admin/documents', version: '1' })
 export class AdminController {
     constructor(private readonly adminService: AdminService) {}
+
+    /*
+     * KYC queue. No status returns pending and under_review.
+     * platform_admin only, same as verify and reject.
+     */
+    @Get()
+    @ApiOkResponse()
+    async list(@Query() query: ListAdminDocumentsQueryDto) {
+        return apiSuccess(
+            'User documents retrieved successfully',
+            await this.adminService.listDocuments(query.status),
+        );
+    }
 
     @Post(':id/verify')
     @ApiOkResponse()

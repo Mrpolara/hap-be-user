@@ -43,6 +43,7 @@ describe('DisputesService', () => {
         findById: jest.fn(),
         lockById: jest.fn(),
         markResolved: jest.fn(),
+        listByStatus: jest.fn(),
     };
     let service: DisputesService;
 
@@ -52,6 +53,15 @@ describe('DisputesService', () => {
             (fn: (handle: unknown) => Promise<unknown>) => fn(tx),
         );
         service = new DisputesService(database as never, disputes);
+    });
+
+    it('lists open disputes when status is omitted', async () => {
+        disputes.listByStatus.mockResolvedValue([disputeRow()]);
+        const rows = await service.list();
+        expect(disputes.listByStatus).toHaveBeenCalledWith('open');
+        expect(rows).toEqual([
+            expect.objectContaining({ id: 'dispute-1', status: 'open' }),
+        ]);
     });
 
     it('opens while the booking is locked and the window is open', async () => {

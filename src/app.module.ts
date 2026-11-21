@@ -28,6 +28,7 @@ import { DisputesModule } from './modules/disputes/disputes.module';
 import { PayoutsModule } from './modules/payouts/payouts.module';
 import { FavoritesModule } from './modules/favorites/favorites.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
+import { LocationsModule } from './modules/locations/locations.module';
 
 @Module({
     imports: [
@@ -60,6 +61,7 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
         PayoutsModule,
         FavoritesModule,
         ReviewsModule,
+        LocationsModule,
     ],
 
     providers: [

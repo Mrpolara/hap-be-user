@@ -1,7 +1,11 @@
-import { Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 
-import type { DrizzleDbOrTx } from '@/database/database-drizzle.types';
+import { DRIZZLE_DB } from '@/database/database.constants';
+import type {
+    DrizzleDb,
+    DrizzleDbOrTx,
+} from '@/database/database-drizzle.types';
 import {
     bookings,
     disputes,
@@ -18,6 +22,19 @@ import type { Booking, Dispute } from '@/database/types';
  */
 @Injectable()
 export class DisputesRepository {
+    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
+
+    /*
+     * Admin queue. One status at a time, newest open or resolved row first.
+     */
+    async listByStatus(status: Dispute['status']): Promise<Dispute[]> {
+        return this.db
+            .select()
+            .from(disputes)
+            .where(eq(disputes.status, status))
+            .orderBy(desc(disputes.openedAt));
+    }
+
     /*
      * Locks the booking. Deposit release and payout creation lock the same
      * row and then re-read the open-dispute predicate.
