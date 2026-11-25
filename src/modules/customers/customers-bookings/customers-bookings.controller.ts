@@ -1,5 +1,4 @@
-// src/modules/customers/customers-bookings/customers-bookings.controller.ts
-
+import { apiSuccess } from '@/common/http/api-envelope';
 import { Controller, Get, HttpCode, HttpStatus } from '@nestjs/common';
 import {
     ApiBearerAuth,
@@ -9,18 +8,16 @@ import {
     ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
+import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 
 import { CustomersBookingsService } from './customers-bookings.service';
-import { GetCustomerBookingsResponseDto } from './dto/response/get-customer-bookings.response.dto';
 import { CUSTOMER_BOOKING_RESPONSE_MESSAGES } from './response-messages.constants';
-import type { CustomerBookingsListResponse } from './customers-bookings.types';
-import type { User } from '@/database/types';
 
-/**
- * Handles authenticated customer booking endpoints.
- *
- * Provides access to bookings belonging to the authenticated customer.
+/*
+ * Legacy customer booking list. The canonical list is /api/v1/bookings.
+ * Default-deny JWT. The payload is the shared booking view, including
+ * startAt, endAt, and the vehicle summary.
  */
 @ApiTags('Customer Bookings')
 @ApiBearerAuth()
@@ -33,12 +30,6 @@ export class CustomersBookingsController {
         private readonly customersBookingsService: CustomersBookingsService,
     ) {}
 
-    /**
-     * Retrieves all bookings belonging to the authenticated customer.
-     *
-     * @param user Authenticated user.
-     * @returns The customer's bookings.
-     */
     @Get()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
@@ -49,23 +40,14 @@ export class CustomersBookingsController {
     @ApiOkResponse({
         description:
             CUSTOMER_BOOKING_RESPONSE_MESSAGES.CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY,
-        type: GetCustomerBookingsResponseDto,
     })
     @ApiUnauthorizedResponse({
         description: 'Missing, invalid, or revoked access token.',
     })
-    async getMyBookings(
-        @CurrentUser() user: User,
-    ): Promise<CustomerBookingsListResponse> {
-        const bookings = await this.customersBookingsService.findByUserId(
-            user.id,
+    async getMyBookings(@CurrentUser() user: AuthenticatedUser) {
+        return apiSuccess(
+            CUSTOMER_BOOKING_RESPONSE_MESSAGES.CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY,
+            await this.customersBookingsService.findByUserId(user.userId),
         );
-
-        return {
-            success: true,
-            message:
-                CUSTOMER_BOOKING_RESPONSE_MESSAGES.CUSTOMER_BOOKINGS_RETRIEVED_SUCCESSFULLY,
-            data: bookings,
-        };
     }
 }

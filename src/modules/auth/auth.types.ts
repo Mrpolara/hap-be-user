@@ -1,10 +1,9 @@
 // src/modules/auth/auth.types.ts
 
 import type { ApiResponse } from '@/common/types';
-import type { User } from '@/database/types';
+import type { UserRole } from '@/database/types';
 import type { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 import { AuthUserResponseDto } from './dto/auth-user.dto';
-import { CustomerUserProfileDto } from '@/modules/customers/dto/customers-profile.dto';
 
 /**
  * JWT payload used for access tokens.
@@ -55,6 +54,8 @@ export interface AuthenticatedUser {
 
     /** Active authentication session ID. */
     sessionId: string;
+
+    roles: UserRole[];
 }
 
 /**
@@ -62,7 +63,7 @@ export interface AuthenticatedUser {
  */
 export interface AuthenticateResult {
     /** Authenticated HAP user. */
-    user: User;
+    user: AuthUserResponseDto;
 
     /** JWT access token. */
     accessToken: string;
@@ -78,6 +79,7 @@ export interface AuthenticateResult {
  * and authentication tokens returned to the client.
  */
 export interface OtpVerificationResult {
+    isNewUser: boolean;
     /**
      * Authenticated HAP user.
      *
@@ -88,7 +90,8 @@ export interface OtpVerificationResult {
     /**
      * Authenticated customer's profile.
      */
-    customer: CustomerUserProfileDto;
+    roles: UserRole[];
+    isOnboarded: boolean;
 
     /**
      * JWT access token used to authenticate API requests.

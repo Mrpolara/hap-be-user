@@ -1,21 +1,19 @@
 // src/modules/auth/session.repository.ts
 
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
-import { sessions } from '@/database/schema';
-import type { NewSession, Session } from '@/database/types';
+import { sessions, users, userRoles } from '@/database/schema';
+import type { NewSession, Session, UserRole } from '@/database/types';
 
-/**
- * Handles database operations for authentication sessions.
- *
- * Provides session creation, lookup, refresh-token rotation,
- * and session revocation operations.
+/*
+ * Session rows. An active session is unrevoked, unexpired, and belongs to a
+ * user who is active and not soft-deleted. Roles on that read exclude revoked grants.
  */
 @Injectable()
 export class SessionRepository {
@@ -24,12 +22,9 @@ export class SessionRepository {
         private readonly db: DrizzleDb,
     ) {}
 
-    /**
-     * Creates a new authentication session.
-     *
-     * @param data Session data to persist.
-     * @param db Database connection or transaction.
-     * @returns The newly created session.
+    /*
+     * Inserts the session on the caller's connection so login can commit it
+     * with user creation.
      */
     async createSession(
         data: NewSession,
@@ -40,13 +35,6 @@ export class SessionRepository {
         return session;
     }
 
-    /**
-     * Finds an authentication session by its ID.
-     *
-     * @param sessionId Session ID to search for.
-     * @param db Database connection or transaction.
-     * @returns The session when found, otherwise undefined.
-     */
     async findById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
@@ -56,65 +44,93 @@ export class SessionRepository {
         });
     }
 
-    /**
-     * Finds a session only when it has not been revoked.
-     *
-     * @param sessionId Session ID to search for.
-     * @param db Database connection or transaction.
-     * @returns The active session when found, otherwise undefined.
+    /*
+     * Active means unrevoked, unexpired, user status active, and deleted_at null.
+     * roles are the unrevoked grants. This is the RolesGuard source for the request.
      */
     async findActiveById(
         sessionId: string,
         db: DrizzleDbOrTx = this.db,
-    ): Promise<Session | undefined> {
-        return db.query.sessions.findFirst({
-            where: and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)),
-        });
+    ): Promise<(Session & { roles: UserRole[] }) | undefined> {
+        const [result] = await db
+            .select({
+                session: sessions,
+                roles: sql<
+                    UserRole[]
+                >`coalesce(json_agg(${userRoles.role}) FILTER (WHERE ${userRoles.role} IS NOT NULL), '[]'::json)`,
+            })
+            .from(sessions)
+            .innerJoin(users, eq(users.id, sessions.userId))
+            .leftJoin(
+                userRoles,
+                and(
+                    eq(userRoles.userId, users.id),
+                    isNull(userRoles.revokedAt),
+                ),
+            )
+            .where(
+                and(
+                    eq(sessions.id, sessionId),
+                    isNull(sessions.revokedAt),
+                    gt(sessions.expiresAt, sql`now()`),
+                    eq(users.status, 'active'),
+                    isNull(users.deletedAt),
+                ),
+            )
+            .groupBy(sessions.id);
+        return result ? { ...result.session, roles: result.roles } : undefined;
     }
 
-    /**
-     * Rotates the refresh-token hash for an active session.
-     *
-     * The current hash is included in the update condition so that
-     * an already-used refresh token cannot successfully rotate again.
-     *
-     * @param sessionId Session ID to update.
-     * @param currentRefreshTokenHash Existing refresh-token hash.
-     * @param newRefreshTokenHash New refresh-token hash.
-     * @param db Database connection or transaction.
-     * @returns Updated session when rotation succeeds, otherwise undefined.
+    /*
+     * Locks the session. A presented hash that is not the stored hash revokes
+     * the session and returns undefined so the reuse cannot mint a new pair.
      */
     async rotateRefreshToken(
         sessionId: string,
         currentRefreshTokenHash: string,
         newRefreshTokenHash: string,
+        expiresAt: Date,
         db: DrizzleDbOrTx = this.db,
     ): Promise<Session | undefined> {
-        const [session] = await db
-            .update(sessions)
-            .set({
-                refreshTokenHash: newRefreshTokenHash,
-                lastUsedAt: new Date(),
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(sessions.id, sessionId),
-                    eq(sessions.refreshTokenHash, currentRefreshTokenHash),
-                    isNull(sessions.revokedAt),
-                ),
-            )
-            .returning();
+        return db.transaction(async (tx) => {
+            const [activeSession] = await tx
+                .select()
+                .from(sessions)
+                .where(
+                    and(
+                        eq(sessions.id, sessionId),
+                        isNull(sessions.revokedAt),
+                        gt(sessions.expiresAt, sql`now()`),
+                    ),
+                )
+                .for('update');
+            if (!activeSession) return undefined;
 
-        return session;
+            if (activeSession.refreshTokenHash !== currentRefreshTokenHash) {
+                await this.revokeSession(sessionId, tx);
+                /*
+                 * Returning lets this transaction commit the revocation before
+                 * the service rejects the reused refresh token.
+                 */
+                return undefined;
+            }
+
+            const [session] = await tx
+                .update(sessions)
+                .set({
+                    refreshTokenHash: newRefreshTokenHash,
+                    expiresAt,
+                    lastUsedAt: new Date(),
+                    updatedAt: new Date(),
+                })
+                .where(eq(sessions.id, sessionId))
+                .returning();
+            return session;
+        });
     }
 
-    /**
-     * Revokes a single active authentication session.
-     *
-     * @param sessionId Session ID to revoke.
-     * @param db Database connection or transaction.
-     * @returns Revoked session when found, otherwise undefined.
+    /*
+     * Sets revoked_at once. A second revoke does not move the timestamp.
      */
     async revokeSession(
         sessionId: string,
@@ -132,11 +148,8 @@ export class SessionRepository {
         return session;
     }
 
-    /**
-     * Revokes all active sessions belonging to a user.
-     *
-     * @param userId Internal HAP user ID.
-     * @param db Database connection or transaction.
+    /*
+     * Revokes every still-open session for the user. Already revoked rows stay.
      */
     async revokeAllUserSessions(
         userId: string,

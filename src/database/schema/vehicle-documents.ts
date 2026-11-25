@@ -1,8 +1,23 @@
-// src/database/schema/vehicle-documents.ts
+/*
+ * Legal files for one vehicle.
+ * document_number is AES-GCM ciphertext (or legacy plaintext written before
+ * encryption) and is wider than the owner-supplied identifier so the v1
+ * token fits. API responses mask it. The partial unique index allows a new
+ * row only after the previous live row is rejected, superseded, or no longer
+ * live. Expired live rows are superseded by the service before insert.
+ */
+import { sql } from 'drizzle-orm';
+import {
+    index,
+    pgTable,
+    text,
+    timestamp,
+    uniqueIndex,
+    uuid,
+    varchar,
+} from 'drizzle-orm/pg-core';
 
-import { index, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
-
-import { documentStatusEnum, documentTypeEnum } from './enums';
+import { documentStatusEnum, vehicleDocumentTypeEnum } from './enums';
 
 import { vehicles } from './vehicles';
 
@@ -17,11 +32,9 @@ export const vehicleDocuments = pgTable(
                 onDelete: 'cascade',
             }),
 
-        documentType: documentTypeEnum('document_type').notNull(),
+        documentType: vehicleDocumentTypeEnum('document_type').notNull(),
 
-        documentNumber: varchar('document_number', {
-            length: 100,
-        }),
+        documentNumber: text('document_number'),
 
         storageKey: varchar('storage_key', {
             length: 500,
@@ -55,7 +68,15 @@ export const vehicleDocuments = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
-    (table) => [index('vehicle_documents_vehicle_id_idx').on(table.vehicleId)],
+    (table) => [
+        index('vehicle_documents_vehicle_id_idx').on(table.vehicleId),
+        uniqueIndex('vehicle_documents_vehicle_id_document_type_live_idx')
+            .on(table.vehicleId, table.documentType)
+            .where(
+                sql`${table.status} IN ('pending', 'under_review', 'verified')`,
+            ),
+    ],
 );

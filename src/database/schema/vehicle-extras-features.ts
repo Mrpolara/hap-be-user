@@ -1,7 +1,9 @@
 // src/database/schema/vehicle-extras-features.ts
 
 import {
+    integer,
     boolean,
+    uniqueIndex,
     index,
     numeric,
     pgTable,
@@ -29,6 +31,7 @@ export const vehicleExtrasFeatures = pgTable(
                 onDelete: 'restrict',
             }),
 
+        maxQuantity: integer('max_quantity').default(1).notNull(),
         isAvailable: boolean('is_available').default(true).notNull(),
 
         isMandatory: boolean('is_mandatory').default(false).notNull(),
@@ -50,11 +53,17 @@ export const vehicleExtrasFeatures = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
     (table) => [
-        index('vehicle_extras_vehicle_id_idx').on(table.vehicleId),
+        uniqueIndex(
+            'vehicle_extras_features_vehicle_id_extra_feature_id_idx',
+        ).on(table.vehicleId, table.extraFeatureId),
+        index('vehicle_extras_features_vehicle_id_idx').on(table.vehicleId),
 
-        index('vehicle_extras_extra_feature_id_idx').on(table.extraFeatureId),
+        index('vehicle_extras_features_extra_feature_id_idx').on(
+            table.extraFeatureId,
+        ),
     ],
 );

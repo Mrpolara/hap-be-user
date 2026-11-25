@@ -1,40 +1,19 @@
-// src/modules/customers/customers-bookings/customers-bookings.service.ts
+import { Injectable } from '@nestjs/common';
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BookingsService } from '@/modules/bookings/bookings.service';
+import type { BookingView } from '@/modules/bookings/booking.mapper';
 
-import type { Booking } from '@/database/types';
-
-import { CustomersRepository } from '@/modules/customers/customers.repository';
-
-import { CustomersBookingsRepository } from './customers-bookings.repository';
-
-/**
- * Provides business logic for retrieving customer bookings.
- *
- * Resolves the authenticated user to a customer profile before
- * retrieving the customer's bookings.
+/*
+ * Alias over the booking service. There is no second query or mapper.
  */
 @Injectable()
 export class CustomersBookingsService {
-    constructor(
-        private readonly customersBookingsRepository: CustomersBookingsRepository,
-        private readonly customersRepository: CustomersRepository,
-    ) {}
+    constructor(private readonly bookings: BookingsService) {}
 
-    /**
-     * Retrieves all bookings belonging to the authenticated customer.
-     *
-     * @param userId Authenticated user ID.
-     * @returns All bookings associated with the customer.
-     * @throws NotFoundException When the customer profile does not exist.
+    /*
+     * Lists the caller's bookings in the shared booking view.
      */
-    async findByUserId(userId: string): Promise<Booking[]> {
-        const customer = await this.customersRepository.findByUserId(userId);
-
-        if (!customer) {
-            throw new NotFoundException('Customer profile not found');
-        }
-
-        return this.customersBookingsRepository.findByCustomerId(customer.id);
+    findByUserId(userId: string): Promise<BookingView[]> {
+        return this.bookings.list(userId);
     }
 }

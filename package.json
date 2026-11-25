@@ -20,16 +20,28 @@
         "start:prod": "node dist/src/main",
         "lint": "eslint \"{src,test}/**/*.ts\"",
         "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
-        "test": "jest",
-        "test:watch": "jest --watch",
-        "test:cov": "jest --coverage",
-        "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-        "test:e2e": "jest --config ./test/jest-e2e.json"
+        "test": "node --env-file-if-exists=.env --experimental-vm-modules node_modules/jest/bin/jest.js",
+        "test:watch": "npm run test -- --watch",
+        "test:cov": "npm run test -- --coverage",
+        "test:debug": "node --experimental-vm-modules --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
+        "test:e2e": "npm run test -- --config ./test/jest-e2e.json",
+        "test:acceptance": "npm run test:e2e -- --runInBand",
+        "migrate": "node --env-file-if-exists=.env dist/scripts/migrate.js",
+        "schema:check": "node --env-file-if-exists=.env dist/scripts/check-schema.js",
+        "seed:admin": "node --env-file-if-exists=.env dist/scripts/seed-admin.js",
+        "seed:discovery-perf": "node --env-file-if-exists=.env dist/scripts/seed-discovery-performance.js",
+        "test:discovery-perf": "node --env-file-if-exists=.env dist/scripts/discovery-load-test.js",
+        "test:booking-conflict-perf": "node --env-file-if-exists=.env dist/scripts/booking-conflict-load-test.js",
+        "expire:booking-holds": "node --env-file-if-exists=.env dist/scripts/expire-booking-holds.js",
+        "jobs:no-show": "node --env-file-if-exists=.env dist/scripts/transition-no-shows.js",
+        "jobs:release-deposits": "node --env-file-if-exists=.env dist/scripts/release-deposits.js",
+        "jobs:create-payouts": "node --env-file-if-exists=.env dist/scripts/create-payouts.js",
+        "erasure:accounts": "node --env-file-if-exists=.env dist/scripts/account-erasure-stub.js",
+        "seed:india-tax-rule": "node --env-file-if-exists=.env dist/scripts/seed-india-tax-rule.js"
     },
     "dependencies": {
+        "@fastify/helmet": "^13.1.2",
         "@fastify/static": "^10.1.4",
-        "@keyv/redis": "^5.1.6",
-        "@nestjs/cache-manager": "^12.0.0",
         "@nestjs/common": "^11.0.1",
         "@nestjs/config": "^12.0.0",
         "@nestjs/core": "^11.0.1",
@@ -45,13 +57,11 @@
         "@opentelemetry/exporter-trace-otlp-proto": "^0.222.0",
         "@opentelemetry/resources": "^2.11.0",
         "@opentelemetry/sdk-node": "^0.222.0",
-        "argon2": "^0.45.1",
-        "cache-manager": "^7.2.9",
         "class-transformer": "^0.5.1",
         "class-validator": "^0.15.1",
+        "country-state-city": "^3.2.1",
         "drizzle-orm": "^0.45.2",
         "firebase-admin": "^14.4.0",
-        "googleapis": "^180.0.0",
         "libphonenumber-js": "^1.13.13",
         "nestjs-pino": "^5.0.0",
         "passport": "^0.7.0",
@@ -59,10 +69,8 @@
         "pg": "^8.23.0",
         "pino": "^10.3.1",
         "pino-http": "^11.0.0",
-        "redis": "^6.2.1",
         "reflect-metadata": "^0.2.2",
         "rxjs": "^7.8.1",
-        "telnyx": "^7.20.0",
         "twilio": "^6.1.1",
         "zod": "^4.5.4"
     },
@@ -110,10 +118,12 @@
             "**/*.(t|j)s"
         ],
         "coverageDirectory": "../coverage",
-        "testEnvironment": "node"
+        "testEnvironment": "node",
+        "moduleNameMapper": {
+            "^@/(.*)$": "<rootDir>/$1"
+        }
     },
     "allowScripts": {
-        "argon2@0.45.1": true,
         "esbuild@0.28.2": true,
         "@parcel/watcher": true,
         "unrs-resolver": true

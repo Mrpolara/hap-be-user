@@ -1,7 +1,13 @@
-// src/database/schema/vehicle-images.ts
-
+/*
+ * Gallery rows for one vehicle.
+ * Sort position and the primary flag are per-vehicle uniqueness rules.
+ * The owner vehicle service assigns the next sort_order under the vehicle
+ * lock and clears the previous primary before marking another.
+ */
+import { sql } from 'drizzle-orm';
 import {
     boolean,
+    uniqueIndex,
     index,
     integer,
     pgTable,
@@ -37,5 +43,22 @@ export const vehicleImages = pgTable(
             .defaultNow()
             .notNull(),
     },
-    (table) => [index('vehicle_images_vehicle_id_idx').on(table.vehicleId)],
+    (table) => [
+        /*
+         * One sort_order per vehicle. The service takes the next value
+         * under the vehicle row lock. A duplicate position is a conflict.
+         */
+        uniqueIndex('vehicle_images_vehicle_id_sort_order_idx').on(
+            table.vehicleId,
+            table.sortOrder,
+        ),
+        /*
+         * One primary image per vehicle. Non-primary rows are unlimited.
+         * The service clears the previous primary before marking the next.
+         */
+        uniqueIndex('vehicle_images_vehicle_id_is_primary_idx')
+            .on(table.vehicleId)
+            .where(sql`${table.isPrimary}`),
+        index('vehicle_images_vehicle_id_idx').on(table.vehicleId),
+    ],
 );

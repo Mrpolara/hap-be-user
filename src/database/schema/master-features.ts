@@ -1,7 +1,9 @@
 // src/database/schema/master-features.ts
 
+import { sql } from 'drizzle-orm';
 import {
     boolean,
+    uniqueIndex,
     index,
     pgTable,
     timestamp,
@@ -34,7 +36,11 @@ export const masterFeatures = pgTable(
             withTimezone: true,
         })
             .defaultNow()
+            .$onUpdate(() => new Date())
             .notNull(),
     },
-    (table) => [index('extra_features_is_active_idx').on(table.isActive)],
+    (table) => [
+        uniqueIndex('master_features_name_idx').on(sql`lower(${table.name})`),
+        index('master_features_is_active_idx').on(table.isActive),
+    ],
 );

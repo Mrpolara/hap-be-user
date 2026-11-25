@@ -22,9 +22,29 @@ export const loggerConfig = (config: ConfigService): Params => {
                 },
             }),
 
+            serializers: {
+                req: (request: { method: string }) => ({
+                    method: request.method,
+                }),
+            },
             redact: {
                 paths: [
+                    'req.body',
+                    'req.query',
+                    'req.url',
+                    'err',
+                    'phoneNumber',
+                    'phoneE164',
+                    'code',
+                    'accessToken',
+                    'refreshToken',
+                    'idToken',
+                    'sessionId',
+                    'databaseUrl',
                     'req.headers.authorization',
+                    'req.headers["x-razorpay-signature"]',
+                    'razorpayKeySecret',
+                    'razorpayWebhookSecret',
                     'req.headers.cookie',
                     'req.headers["x-api-key"]',
                     'req.headers["postman-token"]',

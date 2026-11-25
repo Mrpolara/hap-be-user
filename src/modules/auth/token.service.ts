@@ -1,6 +1,9 @@
 // src/modules/auth/token.service.ts
 
-import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { HttpStatus, Injectable } from '@nestjs/common';
+
+import { DomainException } from '@/common/exceptions/domain.exception';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 
@@ -10,22 +13,16 @@ import type {
     TokenPair,
 } from './auth.types';
 
-type JwtExpiresIn = NonNullable<
-    Parameters<JwtService['signAsync']>[1]
->['expiresIn'];
-
-/**
- * Handles JWT access-token and refresh-token generation and validation.
- *
- * Access and refresh tokens use separate secrets and expiration
- * configurations to provide independent token lifecycles.
+/*
+ * Access and refresh tokens use separate secrets. Payloads carry sub, sid,
+ * and type only. Roles are loaded from the database on each request.
  */
 @Injectable()
 export class TokenService {
     private readonly accessSecret: string;
     private readonly refreshSecret: string;
-    private readonly accessExpiresIn: JwtExpiresIn;
-    private readonly refreshExpiresIn: JwtExpiresIn;
+    private readonly accessExpiresIn: number;
+    private readonly refreshExpiresIn: number;
 
     constructor(
         private readonly jwtService: JwtService,
@@ -35,20 +32,17 @@ export class TokenService {
 
         this.refreshSecret = this.getSecret('JWT_REFRESH_SECRET');
 
-        this.accessExpiresIn = this.getExpiresIn('JWT_ACCESS_EXPIRES_IN');
+        this.accessExpiresIn = this.configService.getOrThrow<number>(
+            'JWT_ACCESS_TTL_SECONDS',
+        );
 
-        this.refreshExpiresIn = this.getExpiresIn('JWT_REFRESH_EXPIRES_IN');
+        this.refreshExpiresIn = this.configService.getOrThrow<number>(
+            'JWT_REFRESH_TTL_SECONDS',
+        );
     }
 
-    /**
-     * Generates a new access-token and refresh-token pair.
-     *
-     * Both tokens contain the user ID and authentication session ID,
-     * while each token is identified by its own token type.
-     *
-     * @param userId Internal HAP user ID.
-     * @param sessionId Authentication session ID.
-     * @returns Newly generated access and refresh tokens.
+    /*
+     * Issues one access token and one refresh token for the session id.
      */
     async generateTokenPair(
         userId: string,
@@ -69,10 +63,13 @@ export class TokenService {
         const [accessToken, refreshToken] = await Promise.all([
             this.jwtService.signAsync(accessPayload, {
                 secret: this.accessSecret,
+                algorithm: 'HS256',
                 expiresIn: this.accessExpiresIn,
             }),
             this.jwtService.signAsync(refreshPayload, {
                 secret: this.refreshSecret,
+                jwtid: randomUUID(),
+                algorithm: 'HS256',
                 expiresIn: this.refreshExpiresIn,
             }),
         ]);
@@ -83,67 +80,39 @@ export class TokenService {
         };
     }
 
-    /**
-     * Verifies an access token using the access-token secret.
-     *
-     * @param token JWT access token.
-     * @returns Decoded access-token payload.
-     * @throws JsonWebTokenError When the token is invalid or expired.
-     */
     async verifyAccessToken(token: string): Promise<AccessTokenPayload> {
         return this.jwtService.verifyAsync<AccessTokenPayload>(token, {
             secret: this.accessSecret,
+            algorithms: ['HS256'],
         });
     }
 
-    /**
-     * Verifies a refresh token using the refresh-token secret.
-     *
-     * @param token JWT refresh token.
-     * @returns Decoded refresh-token payload.
-     * @throws JsonWebTokenError When the token is invalid or expired.
-     */
     async verifyRefreshToken(token: string): Promise<RefreshTokenPayload> {
         return this.jwtService.verifyAsync<RefreshTokenPayload>(token, {
             secret: this.refreshSecret,
+            algorithms: ['HS256'],
         });
     }
 
-    /**
-     * Reads and validates a JWT secret from configuration.
-     *
-     * A minimum length of 32 characters is required for the secret.
-     *
-     * @param name Environment/configuration key containing the secret.
-     * @returns Validated JWT secret.
-     * @throws Error When the secret is missing or too short.
+    /*
+     * A short secret is a configuration failure. The response stays generic.
      */
     private getSecret(name: string): string {
         const value = this.configService.getOrThrow<string>(name).trim();
 
         if (value.length < 32) {
-            throw new Error(`${name} must be at least 32 characters`);
+            throw new DomainException(
+                'Internal server error',
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                'CONFIGURATION_INVALID',
+            );
         }
 
         return value;
     }
 
-    /**
-     * Reads and validates a JWT expiration value from configuration.
-     *
-     * Supported units are seconds, minutes, hours, days, weeks, and years.
-     *
-     * @param name Environment/configuration key containing the expiration.
-     * @returns Validated JWT expiration value.
-     * @throws Error When the expiration format is invalid.
-     */
-    private getExpiresIn(name: string): JwtExpiresIn {
-        const value = this.configService.getOrThrow<string>(name).trim();
-
-        if (!/^\d+(s|m|h|d|w|y)$/.test(value)) {
-            throw new Error(`${name} must use a format like 15m, 1h, or 30d`);
-        }
-
-        return value as JwtExpiresIn;
+    getRefreshTokenExpiresAt(token: string): Date {
+        const payload = this.jwtService.decode<{ exp: number }>(token);
+        return new Date(payload.exp * 1000);
     }
 }

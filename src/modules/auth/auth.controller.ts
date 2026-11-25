@@ -1,5 +1,6 @@
 // src/modules/auth/auth.controller.ts
 
+import { apiSuccess } from '@/common/http/api-envelope';
 import {
     Body,
     Controller,
@@ -7,6 +8,7 @@ import {
     HttpStatus,
     Post,
     UseGuards,
+    SetMetadata,
 } from '@nestjs/common';
 import {
     ApiBadRequestResponse,
@@ -21,14 +23,13 @@ import {
 import { AUTH_RESPONSE_MESSAGES } from './response-messages.constants';
 import { AuthService } from './auth.service';
 
-import { AuthenticateDto } from './dto/request/authenticate.request.dto';
 import { RefreshTokenDto } from './dto/request/refresh-token.request.dto';
 import { SendOtpDto } from './dto/request/send-otp.request.dto';
 import { VerifyOtpDto } from './dto/request/verify-otp.request.dto';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
-import { AuthenticateResponseDto } from './dto/response/authenticate.response.dto';
+import { Public } from './decorators/public.decorator';
 import { LogoutAllResponseDto } from './dto/response/logout-all.response.dto';
 import { LogoutResponseDto } from './dto/response/logout.response.dto';
 import { RefreshTokenResponseDto } from './dto/response/refresh-token.response.dto';
@@ -42,17 +43,13 @@ import type {
     OtpVerificationResult,
 } from './auth.types';
 
-/**
- * Handles authentication and session management endpoints.
- *
- * Supported authentication flows:
- * - Phone OTP authentication through SMS or WhatsApp.
- * - Firebase-based authentication.
- * - Access-token refresh.
- * - Current-session logout.
- * - Logout from all active sessions.
+/*
+ * OTP login, refresh, and logout under /api/v1/auth.
+ * Send, verify, and refresh are @Public. Logout requires the global JWT.
+ * Auth routes also carry the auth rate-limit metadata.
  */
 @ApiTags('Auth')
+@SetMetadata('authRateLimited', true)
 @Controller({
     path: 'auth',
     version: '1',
@@ -60,18 +57,14 @@ import type {
 export class AuthController {
     constructor(private readonly authService: AuthService) {}
 
-    /**
-     * Sends an OTP to the user's phone number.
-     *
-     * @param body OTP delivery details including phone number and channel.
-     * @returns Successful response with no data.
-     */
     @Post('send-otp')
+    @SetMetadata('authSendOtp', true)
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Send OTP',
         description:
-            'Sends a verification OTP to the provided phone number through SMS or WhatsApp.',
+            'Sends a verification OTP to the provided phone number through SMS.',
     })
     @ApiOkResponse({
         description: AUTH_RESPONSE_MESSAGES.OTP_SENT,
@@ -87,20 +80,11 @@ export class AuthController {
             body.channel,
         );
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.OTP_SENT,
-            data: null,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.OTP_SENT, null);
     }
 
-    /**
-     * Verifies a phone OTP and creates an authenticated session.
-     *
-     * @param body Phone number and OTP verification details.
-     * @returns Authenticated user information and token pair.
-     */
     @Post('verify-otp')
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Verify OTP',
@@ -126,53 +110,11 @@ export class AuthController {
             body.code,
         );
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.OTP_VERIFIED,
-            data: result,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.OTP_VERIFIED, result);
     }
 
-    /**
-     * Authenticates a user using a Firebase ID token.
-     *
-     * @param body Firebase authentication token.
-     * @returns Authenticated user information and token pair.
-     */
-    @Post('authenticate')
-    @HttpCode(HttpStatus.OK)
-    @ApiOperation({
-        summary: 'Authenticate with Firebase',
-        description:
-            'Verifies the Firebase ID token, resolves the HAP user by the verified Firebase email, and creates an authenticated HAP session.',
-    })
-    @ApiOkResponse({
-        description: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
-        type: AuthenticateResponseDto,
-    })
-    @ApiUnauthorizedResponse({
-        description:
-            'Invalid or expired Firebase ID token, missing verified email, or HAP user not found.',
-    })
-    async authenticate(
-        @Body() body: AuthenticateDto,
-    ): Promise<AuthApiResponse<AuthenticateResult>> {
-        const result = await this.authService.authenticate(body.idToken);
-
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.AUTHENTICATION_SUCCESSFUL,
-            data: result,
-        };
-    }
-
-    /**
-     * Rotates the current refresh token and returns a new token pair.
-     *
-     * @param body Refresh token used to create a new token pair.
-     * @returns Authenticated user information and rotated token pair.
-     */
     @Post('refresh')
+    @Public()
     @HttpCode(HttpStatus.OK)
     @ApiOperation({
         summary: 'Refresh access token',
@@ -192,19 +134,12 @@ export class AuthController {
     ): Promise<AuthApiResponse<AuthenticateResult>> {
         const result = await this.authService.refresh(body.refreshToken);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
-            data: result,
-        };
+        return apiSuccess(
+            AUTH_RESPONSE_MESSAGES.TOKEN_REFRESHED_SUCCESSFULLY,
+            result,
+        );
     }
 
-    /**
-     * Logs out the currently authenticated session.
-     *
-     * @param currentUser Authenticated user extracted from the JWT session.
-     * @returns Successful response with no data.
-     */
     @Post('logout')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
@@ -225,19 +160,9 @@ export class AuthController {
     ): Promise<AuthApiResponse<null>> {
         await this.authService.logout(currentUser.sessionId);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY,
-            data: null,
-        };
+        return apiSuccess(AUTH_RESPONSE_MESSAGES.LOGGED_OUT_SUCCESSFULLY, null);
     }
 
-    /**
-     * Logs out the user from all active sessions.
-     *
-     * @param currentUser Authenticated user extracted from the JWT session.
-     * @returns Successful response with no data.
-     */
     @Post('logout-all')
     @HttpCode(HttpStatus.OK)
     @UseGuards(JwtAuthGuard)
@@ -259,10 +184,9 @@ export class AuthController {
     ): Promise<AuthApiResponse<null>> {
         await this.authService.logoutAll(currentUser.userId);
 
-        return {
-            success: true,
-            message: AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
-            data: null,
-        };
+        return apiSuccess(
+            AUTH_RESPONSE_MESSAGES.ALL_SESSIONS_REVOKED_SUCCESSFULLY,
+            null,
+        );
     }
 }

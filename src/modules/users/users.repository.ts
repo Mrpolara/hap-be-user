@@ -1,37 +1,48 @@
-// src/modules/users/users.repository.ts
-
 import { Inject, Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 
+import { PersistenceInvariantException } from '@/common/exceptions/domain.exception';
 import { DRIZZLE_DB } from '@/database/database.constants';
-import { users } from '@/database/schema';
-
 import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
+import { sessions, userRoles, users } from '@/database/schema';
 import type { NewUser, User } from '@/database/types';
 
-/**
- * Provides database operations for users.
- *
- * Encapsulates user queries and mutations while supporting both the
- * default database connection and transaction-scoped database instances.
+/*
+ * User persistence. Soft-delete and session revocation share the transaction
+ * the service opens. This repository does not remove KYC rows or the phone.
  */
 @Injectable()
 export class UsersRepository {
-    constructor(
-        @Inject(DRIZZLE_DB)
-        private readonly db: DrizzleDb,
-    ) {}
+    constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
-    /**
-     * Finds a user by their unique identifier.
-     *
-     * @param userId Unique user identifier.
-     * @param db Database instance or transaction to execute the query against.
-     * @returns The matching user, if found.
+    /*
+     * Login is refused when the row is missing, not active, or soft-deleted.
+     * Callers map that refusal to 403. deleted_at is not a separate status.
      */
+    async isSuspended(
+        userId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<boolean> {
+        const user = await this.findById(userId, db);
+        return !user || user.status !== 'active' || user.deletedAt !== null;
+    }
+
+    /*
+     * Active grants only. revoked_at rows stay as history and are not roles.
+     */
+    async findRoles(userId: string, db: DrizzleDbOrTx = this.db) {
+        const rows = await db
+            .select({ role: userRoles.role })
+            .from(userRoles)
+            .where(
+                and(eq(userRoles.userId, userId), isNull(userRoles.revokedAt)),
+            );
+        return rows.map((row) => row.role);
+    }
+
     async findById(
         userId: string,
         db: DrizzleDbOrTx = this.db,
@@ -41,29 +52,15 @@ export class UsersRepository {
         });
     }
 
-    /**
-     * Finds a user by their email address.
-     *
-     * @param email User email address.
-     * @param db Database instance or transaction to execute the query against.
-     * @returns The matching user, if found.
-     */
     async findByEmail(
         email: string,
         db: DrizzleDbOrTx = this.db,
     ): Promise<User | undefined> {
         return db.query.users.findFirst({
-            where: eq(users.email, email),
+            where: sql`lower(${users.email}) = lower(${email})`,
         });
     }
 
-    /**
-     * Finds a user by their E.164 phone number.
-     *
-     * @param phoneE164 Phone number in E.164 format.
-     * @param db Database instance or transaction to execute the query against.
-     * @returns The matching user, if found.
-     */
     async findByPhoneE164(
         phoneE164: string,
         db: DrizzleDbOrTx = this.db,
@@ -73,29 +70,17 @@ export class UsersRepository {
         });
     }
 
-    /**
-     * Creates a new user record.
-     *
-     * @param data User data to persist.
-     * @param db Database instance or transaction to execute the insert against.
-     * @returns The newly created user.
-     */
     async createUser(
         data: NewUser,
         db: DrizzleDbOrTx = this.db,
     ): Promise<User> {
         const [user] = await db.insert(users).values(data).returning();
-
         return user;
     }
 
-    /**
-     * Updates the editable profile fields of a user.
-     *
-     * @param userId Unique user identifier.
-     * @param data Profile fields to update.
-     * @param db Database connection or transaction to use.
-     * @returns The updated user, if the user exists.
+    /*
+     * Profile edits do not apply to a soft-deleted row and do not change
+     * deleted_at or lawful_hold_reason.
      */
     async updateProfile(
         userId: string,
@@ -113,24 +98,46 @@ export class UsersRepository {
                 ...data,
                 updatedAt: new Date(),
             })
-            .where(eq(users.id, userId))
+            .where(and(eq(users.id, userId), isNull(users.deletedAt)))
             .returning();
-
         return user;
     }
 
-    /**
-     * Finds a user by phone number or creates one when no matching user exists.
-     *
-     * Uses the phone E.164 unique constraint to safely handle concurrent
-     * requests attempting to create the same user.
-     *
-     * @param data Normalized phone identity used to find or create the user.
-     * @param db Database connection or transaction to use.
-     * @returns The existing or newly created user.
+    /*
+     * Locks the user, sets deleted_at once, and revokes open sessions.
+     * A repeat call keeps the original deleted_at so retention is not extended.
+     * Returns undefined when the user row does not exist.
      */
-    // src/modules/users/users.repository.ts
+    async softDelete(
+        userId: string,
+        tx: DrizzleDbOrTx,
+    ): Promise<Date | undefined> {
+        const [locked] = await tx
+            .select({ deletedAt: users.deletedAt })
+            .from(users)
+            .where(eq(users.id, userId))
+            .for('update');
+        if (!locked) return undefined;
+        const deletedAt = locked.deletedAt ?? new Date();
+        if (!locked.deletedAt) {
+            await tx
+                .update(users)
+                .set({ deletedAt, updatedAt: deletedAt })
+                .where(eq(users.id, userId));
+        }
+        await tx
+            .update(sessions)
+            .set({ revokedAt: new Date(), updatedAt: new Date() })
+            .where(
+                and(eq(sessions.userId, userId), isNull(sessions.revokedAt)),
+            );
+        return deletedAt;
+    }
 
+    /*
+     * The phone unique index absorbs a concurrent insert. The existing row,
+     * including a soft-deleted one, is returned instead of a second account.
+     */
     async findOrCreateByPhone(
         phone: {
             countryCode: string;
@@ -138,26 +145,25 @@ export class UsersRepository {
             phoneE164: string;
         },
         db: DrizzleDbOrTx = this.db,
-    ): Promise<User> {
+    ): Promise<{ user: User; created: boolean }> {
         const [createdUser] = await db
             .insert(users)
             .values({
-                language: null,
-                countryCode: phone.countryCode,
-                phoneNumber: phone.phoneNumber,
+                phoneVerifiedAt: new Date(),
                 phoneE164: phone.phoneE164,
             })
             .onConflictDoNothing({
                 target: users.phoneE164,
             })
             .returning();
-
-        if (createdUser) return createdUser;
-
+        if (createdUser) {
+            await db
+                .insert(userRoles)
+                .values({ userId: createdUser.id, role: 'customer' });
+            return { user: createdUser, created: true };
+        }
         const existingUser = await this.findByPhoneE164(phone.phoneE164, db);
-
-        if (!existingUser) throw new Error('Failed to create or retrieve user');
-
-        return existingUser;
+        if (!existingUser) throw new PersistenceInvariantException();
+        return { user: existingUser, created: false };
     }
 }

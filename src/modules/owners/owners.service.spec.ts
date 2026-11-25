@@ -1,15 +1,23 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { OwnerService } from './owners.service';
 
-describe('OwnerService', () => {
-    let service: OwnerService;
+import { DatabaseTransaction } from '@/database/database-transaction.service';
+
+import { OwnersRepository } from './owners.repository';
+import { OwnersService } from './owners.service';
+
+describe('OwnersService', () => {
+    let service: OwnersService;
 
     beforeEach(async () => {
         const module: TestingModule = await Test.createTestingModule({
-            providers: [OwnerService],
+            providers: [
+                OwnersService,
+                { provide: OwnersRepository, useValue: {} },
+                { provide: DatabaseTransaction, useValue: {} },
+            ],
         }).compile();
 
-        service = module.get<OwnerService>(OwnerService);
+        service = module.get<OwnersService>(OwnersService);
     });
 
     it('should be defined', () => {
