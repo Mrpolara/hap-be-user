@@ -1,4 +1,4 @@
-name: hap-be acceptance
+name: hap-be ci
 
 on:
   push:
