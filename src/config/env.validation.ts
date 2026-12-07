@@ -125,7 +125,7 @@ export const envSchema = z
         TWILIO_API_SECRET: z.string().min(1),
         STATIC_OTP_ENABLED: z
             .enum(['true', 'false'])
-            .default('false')
+            .default('true')
             .transform((value) => value === 'true'),
         PROMETHEUS_ENABLED: z
             .enum(['true', 'false'])
@@ -167,8 +167,12 @@ export const envSchema = z
 export function validateEnvironment(config: Record<string, unknown>) {
     const result = envSchema.safeParse(config);
     if (!result.success) {
+        result.error.issues.forEach((issue) => {
+            if (issue?.path) console.log(`${issue?.path} --> ${issue.message}`);
+            else console.log(`${issue.message}`);
+        });
         throw new Error(
-            `Invalid environment settings: ${[...new Set(result.error.issues.map((issue) => issue.path.join('.')))].join(', ')}`,
+            `Invalid environment settings: at ${result.error.issues[0].path} ${result.error.issues[0].message}`,
         );
     }
     return result.data;

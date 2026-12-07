@@ -4,6 +4,7 @@
  * ensures btree_gist, cube, and earthdistance. earthdistance is not trusted:
  * a superuser must create it once before the migration role can use it.
  */
+import 'dotenv/config';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
@@ -58,7 +59,9 @@ export async function runMigrations(pool: Pool): Promise<void> {
         );
         try {
             await ensureMigrationExtensions(client);
-            await migrate(drizzle(client), { migrationsFolder: './drizzle' });
+            await migrate(drizzle(client, { logger: true }), {
+                migrationsFolder: './drizzle',
+            });
             const runtimeRole = runtimeRoleFromDatabaseUrl(
                 process.env.DATABASE_URL,
             );
@@ -76,19 +79,24 @@ export async function runMigrations(pool: Pool): Promise<void> {
 }
 
 async function main() {
+    console.log('Database migration started');
     const pool = new Pool({
         connectionString:
             process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL,
+        // ssl: {
+        //     rejectUnauthorized: false,
+        // },
     });
     try {
         await runMigrations(pool);
         logger.info('Database migrations completed');
-    } catch {
-        logger.error('Database migration failed');
+    } catch (error) {
+        logger.error({ err: error }, 'Database migration failed');
         process.exitCode = 1;
     } finally {
         await pool.end();
     }
+    console.log('Database migration complted');
 }
 
 if (require.main === module) void main();
