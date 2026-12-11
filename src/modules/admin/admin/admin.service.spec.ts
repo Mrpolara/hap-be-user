@@ -17,7 +17,12 @@ const document = {
 };
 
 describe('AdminService document queue', () => {
-    const admin = { listDocuments: jest.fn(), reviewDocument: jest.fn() };
+    const admin = {
+        listDocuments: jest.fn(),
+        reviewDocument: jest.fn(),
+        findDocumentById: jest.fn(),
+        listDocumentAuditTimeline: jest.fn(),
+    };
     const documents = { maskStoredNumber: jest.fn() };
     const storage = { signedRead: jest.fn() };
     const database = { transaction: jest.fn() };
@@ -85,5 +90,24 @@ describe('AdminService document queue', () => {
             limit: 10,
             offset: 10,
         });
+    });
+
+    it('returns document history from audit timeline without inventing events', async () => {
+        admin.findDocumentById.mockResolvedValue(document);
+        admin.listDocumentAuditTimeline.mockResolvedValue([
+            {
+                id: 'audit-1',
+                actorId: 'admin-1',
+                action: 'user_document.verified',
+                createdAt: new Date('2026-11-21T00:00:00.000Z'),
+                metadata: null,
+            },
+        ]);
+        documents.maskStoredNumber.mockReturnValue('GJ**');
+        storage.signedRead.mockResolvedValue('https://signed.example/doc');
+        const history = await service.getDocumentHistory('document-1');
+        expect(history.document.documentNumber).toBe('GJ**');
+        expect(history.timeline).toHaveLength(1);
+        expect(history.timeline[0]?.action).toBe('user_document.verified');
     });
 });

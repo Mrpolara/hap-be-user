@@ -28,6 +28,8 @@ describe('AdminAccountsService', () => {
         findUserById: jest.fn(),
         findRoles: jest.fn(),
         findOwnerProfile: jest.fn(),
+        lockOwnerProfile: jest.fn(),
+        updateOwnerVerification: jest.fn(),
         kycSummary: jest.fn(),
         bookingCountForCustomer: jest.fn(),
         recentBookingsForCustomer: jest.fn(),
@@ -120,5 +122,56 @@ describe('AdminAccountsService', () => {
         expect(detail).not.toHaveProperty('payoutAccountRef');
         expect(detail.vehiclesListQuery).toEqual({ ownerId: user.id });
         expect(detail.recentVehicles).toHaveLength(1);
+    });
+
+    it('updates owner verification_status with audit path', async () => {
+        accounts.findUserById.mockResolvedValue(user);
+        accounts.findRoles.mockResolvedValue(['owner']);
+        accounts.lockOwnerProfile.mockResolvedValue({
+            userId: user.id,
+            displayName: 'Ada Fleet',
+            verificationStatus: 'pending',
+            verifiedAt: null,
+            verifiedBy: null,
+        });
+        accounts.updateOwnerVerification.mockResolvedValue({
+            userId: user.id,
+            verificationStatus: 'verified',
+            verifiedAt: new Date('2026-03-01T00:00:00.000Z'),
+            verifiedBy: 'admin-1',
+        });
+        const result = await service.updateOwnerVerification(
+            'admin-1',
+            user.id,
+            'verified',
+            'docs ok',
+        );
+        expect(accounts.updateOwnerVerification).toHaveBeenCalledWith(
+            'admin-1',
+            user.id,
+            'verified',
+            'docs ok',
+            {},
+        );
+        expect(result.verificationStatus).toBe('verified');
+    });
+
+    it('is idempotent when verification_status already matches', async () => {
+        accounts.findUserById.mockResolvedValue(user);
+        accounts.findRoles.mockResolvedValue(['owner']);
+        accounts.lockOwnerProfile.mockResolvedValue({
+            userId: user.id,
+            displayName: 'Ada Fleet',
+            verificationStatus: 'verified',
+            verifiedAt: new Date('2026-02-01T00:00:00.000Z'),
+            verifiedBy: 'admin-0',
+        });
+        const result = await service.updateOwnerVerification(
+            'admin-1',
+            user.id,
+            'verified',
+        );
+        expect(accounts.updateOwnerVerification).not.toHaveBeenCalled();
+        expect(result.verifiedBy).toBe('admin-0');
     });
 });

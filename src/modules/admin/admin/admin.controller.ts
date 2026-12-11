@@ -42,6 +42,18 @@ export class AdminController {
         );
     }
 
+    /*
+     * Document verification history from audit_logs for this document id.
+     */
+    @Get(':id/history')
+    @ApiOkResponse()
+    async history(@Param('id', new ParseUUIDPipe()) documentId: string) {
+        return apiSuccess(
+            'User document history retrieved successfully',
+            await this.adminService.getDocumentHistory(documentId),
+        );
+    }
+
     @Post(':id/verify')
     @ApiOkResponse()
     async verify(

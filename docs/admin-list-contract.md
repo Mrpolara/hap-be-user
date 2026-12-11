@@ -91,6 +91,22 @@ RBAC is unchanged. Mutation routes (verify/reject/approve/resolve) are unchanged
 | `GET /admin/dashboard` | platform_admin, sub_admin | Ops counters |
 | `GET /admin/jobs`, `POST /admin/jobs/run-now` | platform_admin | Persisted runs; double-submit safe |
 
+---
+
+## Phase 2 routes (summary)
+
+| Route | Roles | Notes |
+|---|---|---|
+| `GET /admin/documents/:id/history` | platform_admin | Document view + audit timeline |
+| `PATCH /admin/owners/:id/verification-status` | platform_admin | `under_review` \| `verified` \| `rejected` + audit |
+| `GET /admin/reviews` | platform_admin, sub_admin | List contract; hide remains `POST .../hide` |
+| `GET /admin/audit-logs` | platform_admin | Filters: actorId, entityType, entityId, action, createdFrom/To |
+| `GET /admin/erasure-report` | platform_admin | Read-only; never deletes |
+| `GET /admin/features` | platform_admin, sub_admin | List contract; seeds defaults if empty |
+| `POST /admin/features`, `PATCH /admin/features/:id` | platform_admin | Catalog CRUD; no pricing; deactivate via `isActive: false` |
+
+Screen → API map + Out list: [`admin-ui-handoff.md`](./admin-ui-handoff.md).
+
 Full product plan (all phases): [`admin-backend-plan.md`](./admin-backend-plan.md)
 (also mirrored at repo `docs/admin-backend-plan.md` for local browsing; that
 root `docs/` path is gitignored by beads).

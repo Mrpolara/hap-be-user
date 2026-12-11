@@ -35,10 +35,11 @@ cd /path/to/app/hap-be && npm run jobs:create-payouts
 |---|---|---|
 | `npm run seed:india-tax-rule` | **Once per database** after migrate | Inserts India GST 18% into `tax_rules` so quotes work. |
 | `npm run seed:admin` | First `platform_admin` (and optional `sub_admin`) | Grants admin role to an existing verified phone user. See script usage / env prompts. |
+| `npm run seed:master-features` | Once per database (or when empty) | Inserts default vehicle feature catalog names when `master_features` is empty. No pricing. `GET /admin/features` also seeds if empty. |
 
 Also keep `npm run migrate` in the release path before starting API replicas.
-`npm run erasure:accounts` is a **report-only** ops visibility stub; do not
-schedule it as a destructive job.
+`npm run erasure:accounts` and `GET /api/v1/admin/erasure-report` are
+**report-only** visibility; do not schedule them as destructive jobs.
 
 ## Do not schedule / do not expose in admin UI
 

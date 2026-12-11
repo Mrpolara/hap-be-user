@@ -103,6 +103,29 @@ export class AdminService {
         };
     }
 
+    /*
+     * Document review timeline from audit_logs plus the current document view.
+     * History is empty when no audit rows exist yet (no invented events).
+     */
+    async getDocumentHistory(documentId: string): Promise<{
+        document: AdminDocumentView;
+        timeline: {
+            id: string;
+            actorId: string | null;
+            action: string;
+            createdAt: Date;
+            metadata: unknown;
+        }[];
+    }> {
+        const document = await this.admin.findDocumentById(documentId);
+        if (!document) throw new NotFoundError('User document not found');
+        const timeline = await this.admin.listDocumentAuditTimeline(documentId);
+        return {
+            document: await this.toView(document),
+            timeline,
+        };
+    }
+
     private async toView(document: UserDocument): Promise<AdminDocumentView> {
         return {
             id: document.id,

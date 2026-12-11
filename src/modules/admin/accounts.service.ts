@@ -24,6 +24,7 @@ import {
     ADMIN_OWNER_SORT_FIELDS,
     type ListAdminOwnersQueryDto,
 } from './dto/list-admin-owners.query.dto';
+import type { AdminOwnerVerificationTarget } from './dto/patch-owner-verification.request.dto';
 
 export type AdminUserProfileView = {
     id: string;
@@ -220,6 +221,54 @@ export class AdminAccountsService {
                 recentVehicles,
                 vehiclesListQuery: { ownerId: userId },
             };
+        });
+    }
+
+    /*
+     * Sets owner_profiles.verification_status with audit in one transaction.
+     * platform_admin only at the controller. Idempotent when status matches.
+     */
+    async updateOwnerVerification(
+        actorId: string,
+        userId: string,
+        status: AdminOwnerVerificationTarget,
+        reason?: string,
+    ): Promise<{
+        userId: string;
+        verificationStatus: VerificationStatus;
+        verifiedAt: Date | null;
+        verifiedBy: string | null;
+    }> {
+        const trimmed = reason?.trim() ? reason.trim() : null;
+        return this.database.transaction(async (tx) => {
+            const user = await this.accounts.findUserById(userId, tx);
+            if (!user) throw new NotFoundError('Owner not found');
+            const roles = await this.accounts.findRoles(userId, tx);
+            if (!roles.includes('owner')) {
+                throw new NotFoundError('Owner not found');
+            }
+            const locked = await this.accounts.lockOwnerProfile(userId, tx);
+            if (!locked) throw new NotFoundError('Owner not found');
+            if (locked.verificationStatus === status) {
+                return {
+                    userId: locked.userId,
+                    verificationStatus: locked.verificationStatus,
+                    verifiedAt: locked.verifiedAt,
+                    verifiedBy: locked.verifiedBy,
+                };
+            }
+            const updated = await this.accounts.updateOwnerVerification(
+                actorId,
+                userId,
+                status,
+                trimmed,
+                tx,
+            );
+            this.logger.info(
+                { userId, status },
+                'Owner verification_status updated by admin',
+            );
+            return updated;
         });
     }
 

@@ -12,6 +12,7 @@ import {
     type SQL,
 } from 'drizzle-orm';
 
+import { PersistenceInvariantException } from '@/common/exceptions/domain.exception';
 import type { AdminSortOrder } from '@/common/http/admin-list-query.dto';
 import { escapeIlike, isUuid } from '@/common/http/admin-list-search';
 import { DRIZZLE_DB } from '@/database/database.constants';
@@ -20,6 +21,7 @@ import type {
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
 import {
+    auditLogs,
     bookings,
     ownerProfiles,
     userDocuments,
@@ -35,6 +37,8 @@ import type {
     UserStatus,
     VerificationStatus,
 } from '@/database/types';
+
+import type { AdminOwnerVerificationTarget } from './dto/patch-owner-verification.request.dto';
 
 import type { AdminCustomerSortBy } from './dto/list-admin-customers.query.dto';
 import type { AdminOwnerSortBy } from './dto/list-admin-owners.query.dto';
@@ -277,6 +281,80 @@ export class AdminAccountsRepository {
             payoutAccountPresent: Boolean(row.payoutAccountPresent),
             verifiedAt: row.verifiedAt,
         };
+    }
+
+    /*
+     * Locks the owner_profiles row for a verification_status mutation.
+     */
+    async lockOwnerProfile(
+        userId: string,
+        tx: DrizzleDbOrTx,
+    ): Promise<
+        | {
+              userId: string;
+              displayName: string;
+              verificationStatus: VerificationStatus;
+              verifiedAt: Date | null;
+              verifiedBy: string | null;
+          }
+        | undefined
+    > {
+        const [row] = await tx
+            .select({
+                userId: ownerProfiles.userId,
+                displayName: ownerProfiles.displayName,
+                verificationStatus: ownerProfiles.verificationStatus,
+                verifiedAt: ownerProfiles.verifiedAt,
+                verifiedBy: ownerProfiles.verifiedBy,
+            })
+            .from(ownerProfiles)
+            .where(eq(ownerProfiles.userId, userId))
+            .for('update');
+        return row;
+    }
+
+    /*
+     * Sets owner verification_status and writes one audit row in the same tx.
+     * verified → stamps verified_by / verified_at; other targets clear them.
+     */
+    async updateOwnerVerification(
+        actorId: string,
+        userId: string,
+        status: AdminOwnerVerificationTarget,
+        reason: string | null,
+        tx: DrizzleDbOrTx,
+    ): Promise<{
+        userId: string;
+        verificationStatus: VerificationStatus;
+        verifiedAt: Date | null;
+        verifiedBy: string | null;
+    }> {
+        const now = new Date();
+        const verified = status === 'verified';
+        const [row] = await tx
+            .update(ownerProfiles)
+            .set({
+                verificationStatus: status,
+                verifiedBy: verified ? actorId : null,
+                verifiedAt: verified ? now : null,
+                updatedAt: now,
+            })
+            .where(eq(ownerProfiles.userId, userId))
+            .returning({
+                userId: ownerProfiles.userId,
+                verificationStatus: ownerProfiles.verificationStatus,
+                verifiedAt: ownerProfiles.verifiedAt,
+                verifiedBy: ownerProfiles.verifiedBy,
+            });
+        if (!row) throw new PersistenceInvariantException();
+        await tx.insert(auditLogs).values({
+            actorId,
+            action: `owner_profile.verification_${status}`,
+            entityType: 'owner_profile',
+            entityId: userId,
+            metadata: reason ? { reason, status } : { status },
+        });
+        return row;
     }
 
     /*

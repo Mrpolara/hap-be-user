@@ -40,6 +40,7 @@ describe('ReviewsService', () => {
         update: jest.fn(),
         lockById: jest.fn(),
         markHidden: jest.fn(),
+        listForAdmin: jest.fn(),
     };
     let service: ReviewsService;
 
@@ -150,5 +151,27 @@ describe('ReviewsService', () => {
         await expect(
             service.create('customer-1', 'booking-1', { rating: 4 }),
         ).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('lists admin reviews with list contract fields', async () => {
+        reviews.listForAdmin.mockResolvedValue({
+            rows: [reviewRow],
+            total: 1,
+        });
+        const page = await service.listForAdmin({ page: 1, limit: 20 });
+        expect(reviews.listForAdmin).toHaveBeenCalledWith(
+            expect.objectContaining({
+                sortBy: 'createdAt',
+                sortOrder: 'desc',
+                limit: 20,
+                offset: 0,
+            }),
+        );
+        expect(page.items[0]).toMatchObject({
+            id: 'review-1',
+            customerId: 'customer-1',
+            rating: 5,
+        });
+        expect(page.total).toBe(1);
     });
 });

@@ -112,8 +112,12 @@ lists KYC documents for `platform_admin` (pending and under review when
 `sub_admin` (pending verification when `status` is omitted) under the same
 list contract. `GET /api/v1/admin/disputes` lists disputes for
 `platform_admin` and `sub_admin` (open when `status` is omitted) with the
-same contract. See [`docs/admin-list-contract.md`](docs/admin-list-contract.md)
-and [`docs/admin-ops.md`](docs/admin-ops.md).
+same contract. Phase 2 adds document verification history, owner
+`verification_status` patch, reviews inbox list, audit log viewer, read-only
+erasure report, and `master_features` catalog CRUD (no pricing). See
+[`docs/admin-list-contract.md`](docs/admin-list-contract.md),
+[`docs/admin-ui-handoff.md`](docs/admin-ui-handoff.md), and
+[`docs/admin-ops.md`](docs/admin-ops.md).
 The webhook is public and accepts a body only after the Razorpay signature
 matches the raw bytes and `RAZORPAY_WEBHOOK_SECRET`. A bearer token on discovery is optional. When it
 is valid, each vehicle includes `isFavorite`. Anonymous responses include
@@ -138,9 +142,10 @@ Use `GET/PATCH /api/v1/users/me` and `GET/POST /api/v1/users/me/addresses` and
 `/api/v1/users/me/documents`. Customer favorites:
 `GET/POST /api/v1/favorites` and `DELETE /api/v1/favorites/:vehicleId`. Reviews:
 `POST/PATCH /api/v1/bookings/:bookingId/review` (create after completion; edit
-only; no customer delete). `POST /api/v1/admin/reviews/:id/hide` soft-hides a
-review for `platform_admin` and `sub_admin`. Hidden rows stay stored and leave
-the public rating aggregate. `sort=rating_desc` is optional on discovery.
+only; no customer delete). `GET /api/v1/admin/reviews` lists the moderation
+inbox; `POST /api/v1/admin/reviews/:id/hide` soft-hides a review for
+`platform_admin` and `sub_admin`. Hidden rows stay stored and leave the public
+rating aggregate. `sort=rating_desc` is optional on discovery.
 The authenticated booking-list alias remains
 `/api/v1/customers/bookings`; canonical booking routes live under `/api/v1/bookings`.
 Phone response fields are derived from the single stored `phone_e164` value.
@@ -346,6 +351,7 @@ documented in [`docs/admin-ops.md`](docs/admin-ops.md):
 | `npm run jobs:create-payouts` | 5–15 minutes |
 | `npm run seed:india-tax-rule` | once per database |
 | `npm run seed:admin` | first platform_admin bootstrap |
+| `npm run seed:master-features` | once per database when catalog empty |
 
 ## Local verification
 

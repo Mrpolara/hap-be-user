@@ -118,6 +118,55 @@ export class AdminRepository {
         return document;
     }
 
+    /*
+     * Loads one user document by id for the verification history screen.
+     */
+    async findDocumentById(
+        documentId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<UserDocument | undefined> {
+        const [row] = await db
+            .select()
+            .from(userDocuments)
+            .where(eq(userDocuments.id, documentId))
+            .limit(1);
+        return row;
+    }
+
+    /*
+     * Append-only audit rows for one user_document, oldest first.
+     * Document status history is reconstructed from these writes.
+     */
+    async listDocumentAuditTimeline(
+        documentId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<
+        {
+            id: string;
+            actorId: string | null;
+            action: string;
+            createdAt: Date;
+            metadata: unknown;
+        }[]
+    > {
+        return db
+            .select({
+                id: auditLogs.id,
+                actorId: auditLogs.actorId,
+                action: auditLogs.action,
+                createdAt: auditLogs.createdAt,
+                metadata: auditLogs.metadata,
+            })
+            .from(auditLogs)
+            .where(
+                and(
+                    eq(auditLogs.entityType, 'user_document'),
+                    eq(auditLogs.entityId, documentId),
+                ),
+            )
+            .orderBy(asc(auditLogs.createdAt), asc(auditLogs.id));
+    }
+
     private listWhere(filter: AdminDocumentListFilter): SQL | undefined {
         const parts: SQL[] = [
             inArray(userDocuments.status, filter.statuses),

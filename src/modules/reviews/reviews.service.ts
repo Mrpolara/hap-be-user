@@ -8,15 +8,29 @@ import {
     ValidationError,
 } from '@/common/exceptions/domain.exception';
 import {
+    adminListPage,
+    resolveAdminListQuery,
+    type AdminListPage,
+} from '@/common/http/admin-list-page';
+import {
     postgresCheckViolation,
     postgresUniqueViolation,
 } from '@/common/persistence/postgres-error';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
+import {
+    ADMIN_REVIEW_SORT_FIELDS,
+    type ListAdminReviewsQueryDto,
+} from '@/modules/admin/dto/list-admin-reviews.query.dto';
 
 import { CreateReviewRequestDto } from './dto/create-review.request.dto';
 import { UpdateReviewRequestDto } from './dto/update-review.request.dto';
 import { toReviewView, type ReviewView } from './review.mapper';
 import { ReviewsRepository } from './reviews.repository';
+
+export type AdminReviewListItem = ReviewView & {
+    customerId: string;
+    hiddenBy: string | null;
+};
 
 /*
  * Booking reviews for the trip customer. Create requires a completed booking.
@@ -122,6 +136,7 @@ export class ReviewsService {
     /*
      * Admin soft-hide. The review row is locked. A second hide returns the
      * row already hidden. Content stays in the table and leaves discovery.
+     * First hide writes an audit_logs row in the same transaction.
      */
     async hide(adminId: string, reviewId: string): Promise<ReviewView> {
         return this.database.transaction(async (tx) => {
@@ -137,6 +152,41 @@ export class ReviewsService {
             if (!hidden) throw new PersistenceInvariantException();
             return toReviewView(hidden);
         });
+    }
+
+    /*
+     * Admin review inbox with list contract. Includes customerId for ops.
+     */
+    async listForAdmin(
+        query: ListAdminReviewsQueryDto,
+    ): Promise<AdminListPage<AdminReviewListItem>> {
+        const list = resolveAdminListQuery(
+            query,
+            ADMIN_REVIEW_SORT_FIELDS,
+            'createdAt',
+        );
+        const { rows, total } = await this.reviews.listForAdmin({
+            vehicleId: query.vehicleId,
+            customerId: query.customerId,
+            bookingId: query.bookingId,
+            hidden: query.hidden,
+            rating: query.rating,
+            q: list.q,
+            sortBy: list.sortBy,
+            sortOrder: list.sortOrder,
+            limit: list.limit,
+            offset: list.offset,
+        });
+        return adminListPage(
+            rows.map((row) => ({
+                ...toReviewView(row),
+                customerId: row.customerId,
+                hiddenBy: row.hiddenBy,
+            })),
+            total,
+            list.page,
+            list.limit,
+        );
     }
 
     /*
