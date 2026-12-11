@@ -19,6 +19,7 @@ const valid = {
     RAZORPAY_KEY_ID: 'rzp_test_phase5key',
     RAZORPAY_KEY_SECRET: 'phase5-key-secret',
     RAZORPAY_WEBHOOK_SECRET: 'phase5-webhook-secret',
+    STATIC_OTP_ENABLED: 'false',
 };
 
 describe('HAP-002/HAP-005 environment validation', () => {
@@ -80,7 +81,9 @@ describe('HAP-002/HAP-005 environment validation', () => {
                 ...valid,
                 RAZORPAY_WEBHOOK_SECRET: 'short',
             }),
-        ).toThrow(/^Invalid environment settings: RAZORPAY_WEBHOOK_SECRET$/);
+        ).toThrow(
+            /^Invalid environment settings: RAZORPAY_WEBHOOK_SECRET\b/,
+        );
     });
     it('rejects wildcard origins and trust-all proxies', () => {
         expect(

@@ -108,4 +108,49 @@ describe('AdminUsersService', () => {
             service.grantRole('admin-1', 'missing', 'sub_admin'),
         ).rejects.toBeInstanceOf(NotFoundError);
     });
+
+    it('unsuspends a suspended user', async () => {
+        users.lockUser.mockResolvedValue({
+            ...user,
+            status: 'suspended',
+            suspendedReason: 'abuse',
+            suspendedAt: new Date('2026-03-01T00:00:00.000Z'),
+        });
+        users.unsuspend.mockResolvedValue({
+            ...user,
+            status: 'active',
+            suspendedReason: null,
+            suspendedAt: null,
+        });
+        users.findActiveRoles.mockResolvedValue(['customer']);
+        const result = await service.unsuspend('admin-1', 'user-1');
+        expect(users.unsuspend).toHaveBeenCalledWith('admin-1', 'user-1', {});
+        expect(result.status).toBe('active');
+    });
+
+    it('grants sub_admin on an active user and refuses suspended targets', async () => {
+        users.lockUser.mockResolvedValue(user);
+        users.grantStaffRole.mockResolvedValue(undefined);
+        users.findActiveRoles.mockResolvedValue(['customer', 'sub_admin']);
+        const granted = await service.grantRole(
+            'admin-1',
+            'user-1',
+            'sub_admin',
+        );
+        expect(users.grantStaffRole).toHaveBeenCalledWith(
+            'admin-1',
+            'user-1',
+            'sub_admin',
+            {},
+        );
+        expect(granted.roles).toContain('sub_admin');
+
+        users.lockUser.mockResolvedValue({
+            ...user,
+            status: 'suspended',
+        });
+        await expect(
+            service.grantRole('admin-1', 'user-1', 'sub_admin'),
+        ).rejects.toBeInstanceOf(ConflictError);
+    });
 });

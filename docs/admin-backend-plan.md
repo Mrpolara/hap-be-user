@@ -4,45 +4,49 @@ overview: Define HAP admin features from the marketplace lifecycle plus the clie
 todos:
   - id: ops-cron-bootstrap
     content: Schedule four ops jobs + document tax seed and seed:admin bootstrap for each environment
-    status: pending
+    status: completed
   - id: admin-standards-kit
     content: Add shared admin list query DTO (search/sort/filter/pagination), paginated envelope helper, and coding checklist matching hap-be Nest standards
-    status: pending
+    status: completed
   - id: admin-upgrade-existing-lists
     content: Upgrade existing admin GET lists (documents, vehicles, disputes) to full search/sort/filter/pagination + RBAC review
-    status: pending
+    status: completed
   - id: admin-contract-doc
     content: Write admin API contract for UI developer (existing + Phase 1/2 routes) with client-screen mapping
-    status: pending
+    status: completed
   - id: admin-customers-owners
     content: Add admin customer/owner listing and profile with full list query contract
-    status: pending
+    status: completed
   - id: admin-users-roles
     content: Add suspend/unsuspend and grant/revoke platform_admin/sub_admin APIs with RBAC + transactions
-    status: pending
+    status: completed
   - id: admin-kyc-history
     content: Keep document verify/reject; add verification history via audit/document timeline; owner verification_status update API
-    status: pending
+    status: completed
   - id: admin-vehicles-ops
     content: Expand vehicle admin list/detail, availability blocks read, force inactive with standards
-    status: pending
+    status: completed
   - id: admin-bookings-payments
     content: Add admin bookings/payments list+detail+cancel-support with full list query contract and dashboard counters
-    status: pending
+    status: completed
   - id: admin-settings-tax-payouts
     content: Add platform_settings get/patch, tax_rules read, payouts ledger list under standards
-    status: pending
+    status: completed
   - id: admin-jobs-api
     content: Persist job runs; expose job status and secured run-now for the four scripts
-    status: pending
+    status: completed
   - id: admin-phase2-moderation
     content: Add reviews list, audit log read, erasure report, master_features seed+CRUD under standards
-    status: pending
+    status: completed
   - id: admin-postman-handoff
     content: Update Postman Admin folder and screen-to-API handoff for UI developer
-    status: pending
+    status: completed
 isProject: false
 ---
+
+> **Status (closeout):** Phases 0–2 complete. No Phase 3 in this plan.
+> Living checklist: [`admin-phase-status.md`](./admin-phase-status.md).
+> Host must still schedule the four ops jobs (docs-only; no repo cron).
 
 # HAP admin panel — backend feature plan
 

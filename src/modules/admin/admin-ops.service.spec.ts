@@ -172,6 +172,34 @@ describe('AdminOpsService', () => {
         ).rejects.toBeInstanceOf(ValidationError);
     });
 
+    it('patches platform settings including reserved commission_bps', async () => {
+        const updatedAt = new Date('2026-03-01T00:00:00.000Z');
+        ops.patchPlatformSettings.mockResolvedValue({
+            cancellationFeeBps: 500,
+            commissionBps: 1000,
+            paymentDeadlineMinutes: 30,
+            ownerApprovalDeadlineMinutes: 1440,
+            disputeWindowDays: 7,
+            kycRetentionYears: 3,
+            accountErasurePolicyConfirmed: true,
+            requiredVehicleDocumentTypes: ['rc'],
+            requiredCommercialVehicleDocumentTypes: ['rc', 'permit'],
+            updatedAt,
+        });
+        const view = await service.patchPlatformSettings('admin-1', {
+            commissionBps: 1000,
+            cancellationFeeBps: 500,
+        });
+        expect(ops.patchPlatformSettings).toHaveBeenCalledWith(
+            { commissionBps: 1000, cancellationFeeBps: 500 },
+            'admin-1',
+            {},
+        );
+        expect(view.commissionBps).toBe(1000);
+        expect(view.commissionReserved).toBe(true);
+        expect(view.cancellationFeeBps).toBe(500);
+    });
+
     it('throws when booking detail is missing', async () => {
         ops.findBookingDetail.mockResolvedValue(undefined);
         await expect(service.getBooking('missing')).rejects.toBeInstanceOf(

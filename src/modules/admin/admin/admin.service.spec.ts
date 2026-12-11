@@ -1,3 +1,8 @@
+import {
+    NotFoundError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
+
 import { AdminService } from './admin.service';
 
 const document = {
@@ -30,6 +35,9 @@ describe('AdminService document queue', () => {
 
     beforeEach(() => {
         jest.resetAllMocks();
+        database.transaction.mockImplementation(
+            (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+        );
         service = new AdminService(
             admin as never,
             documents as never,
@@ -109,5 +117,60 @@ describe('AdminService document queue', () => {
         expect(history.document.documentNumber).toBe('GJ**');
         expect(history.timeline).toHaveLength(1);
         expect(history.timeline[0]?.action).toBe('user_document.verified');
+    });
+
+    it('requires a rejection reason before reviewing as rejected', async () => {
+        await expect(
+            service.reviewDocument('admin-1', 'document-1', 'rejected', null),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(admin.reviewDocument).not.toHaveBeenCalled();
+    });
+
+    it('verifies a document and masks the stored number', async () => {
+        admin.reviewDocument.mockResolvedValue({
+            ...document,
+            status: 'verified',
+            reviewedBy: 'admin-1',
+            verifiedAt: new Date('2026-11-21T00:00:00.000Z'),
+        });
+        documents.maskStoredNumber.mockReturnValue('GJ**');
+        const view = await service.reviewDocument(
+            'admin-1',
+            'document-1',
+            'verified',
+            null,
+        );
+        expect(admin.reviewDocument).toHaveBeenCalledWith(
+            'admin-1',
+            'document-1',
+            'verified',
+            null,
+            {},
+        );
+        expect(view.status).toBe('verified');
+        expect(view.documentNumber).toBe('GJ**');
+    });
+
+    it('rejects a document with a reason and maps missing rows to NotFound', async () => {
+        admin.reviewDocument.mockResolvedValue({
+            ...document,
+            status: 'rejected',
+            rejectionReason: 'blurry',
+            reviewedBy: 'admin-1',
+        });
+        documents.maskStoredNumber.mockReturnValue('GJ**');
+        const view = await service.reviewDocument(
+            'admin-1',
+            'document-1',
+            'rejected',
+            'blurry',
+        );
+        expect(view.status).toBe('rejected');
+        expect(view.rejectionReason).toBe('blurry');
+
+        admin.reviewDocument.mockResolvedValue(undefined);
+        await expect(
+            service.reviewDocument('admin-1', 'missing', 'verified', null),
+        ).rejects.toBeInstanceOf(NotFoundError);
     });
 });

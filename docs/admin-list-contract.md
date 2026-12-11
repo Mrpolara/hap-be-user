@@ -110,4 +110,5 @@ Screen → API map + Out list: [`admin-ui-handoff.md`](./admin-ui-handoff.md).
 Full product plan (all phases): [`admin-backend-plan.md`](./admin-backend-plan.md)
 (also mirrored at repo `docs/admin-backend-plan.md` for local browsing; that
 root `docs/` path is gitignored by beads).
+Phase status: [`admin-phase-status.md`](./admin-phase-status.md).
 Ops job cadence: [`admin-ops.md`](./admin-ops.md).

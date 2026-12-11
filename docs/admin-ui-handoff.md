@@ -9,6 +9,7 @@ Collection GETs use the [admin list contract](./admin-list-contract.md):
 `q`, `sortBy`, `sortOrder`, `page`, `limit` → `data: { items, page, limit, total }`.
 
 Full product plan: [admin-backend-plan.md](./admin-backend-plan.md).
+Phase status (0–2 complete, no Phase 3): [admin-phase-status.md](./admin-phase-status.md).
 Ops cadence: [admin-ops.md](./admin-ops.md).
 
 ---

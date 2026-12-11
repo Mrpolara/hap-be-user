@@ -96,6 +96,44 @@ describe('AdminAccountsService', () => {
         );
     });
 
+    it('lists owners with default paging and vehicle counts', async () => {
+        accounts.listOwners.mockResolvedValue({
+            rows: [
+                {
+                    user,
+                    roles: ['owner'],
+                    displayName: 'Ada Fleet',
+                    verificationStatus: 'pending',
+                    payoutAccountPresent: false,
+                },
+            ],
+            total: 1,
+        });
+        accounts.kycSummary.mockResolvedValue([]);
+        accounts.vehicleCountForOwner.mockResolvedValue(2);
+        const page = await service.listOwners({});
+        expect(accounts.listOwners).toHaveBeenCalledWith(
+            expect.objectContaining({
+                sortBy: 'createdAt',
+                sortOrder: 'desc',
+                limit: 20,
+                offset: 0,
+            }),
+        );
+        expect(page).toMatchObject({
+            page: 1,
+            limit: 20,
+            total: 1,
+        });
+        expect(page.items[0]).toMatchObject({
+            id: user.id,
+            displayName: 'Ada Fleet',
+            vehicleCount: 2,
+            payoutAccountPresent: false,
+        });
+        expect(page.items[0]).not.toHaveProperty('payoutAccountRef');
+    });
+
     it('returns owner detail without exposing payout ref', async () => {
         accounts.findUserById.mockResolvedValue(user);
         accounts.findRoles.mockResolvedValue(['owner', 'customer']);

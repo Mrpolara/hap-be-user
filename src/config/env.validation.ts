@@ -125,7 +125,7 @@ export const envSchema = z
         TWILIO_API_SECRET: z.string().min(1),
         STATIC_OTP_ENABLED: z
             .enum(['true', 'false'])
-            .default('true')
+            .default('false')
             .transform((value) => value === 'true'),
         PROMETHEUS_ENABLED: z
             .enum(['true', 'false'])

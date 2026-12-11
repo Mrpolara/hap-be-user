@@ -195,4 +195,66 @@ describe('Admin VehiclesService', () => {
         ).rejects.toBeInstanceOf(ConflictError);
         expect(repository.forceInactive).not.toHaveBeenCalled();
     });
+
+    it('requires a rejection reason and rejects a pending vehicle', async () => {
+        await expect(
+            service.reject('admin-1', 'veh-1'),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(repository.review).not.toHaveBeenCalled();
+
+        repository.review.mockResolvedValue(
+            sampleVehicle({
+                status: 'rejected',
+                rejectionReason: 'incomplete docs',
+                reviewedBy: 'admin-1',
+            }),
+        );
+        repository.artifactsFor.mockResolvedValue({
+            images: [],
+            documents: [],
+            features: [],
+        });
+        const view = await service.reject(
+            'admin-1',
+            'veh-1',
+            'incomplete docs',
+        );
+        expect(repository.review).toHaveBeenCalledWith(
+            'admin-1',
+            'veh-1',
+            'rejected',
+            'incomplete docs',
+            'tx',
+        );
+        expect(view.status).toBe('rejected');
+    });
+
+    it('force-inactivates an active vehicle with availability blocks', async () => {
+        repository.lockById.mockResolvedValue(
+            sampleVehicle({ status: 'active' }),
+        );
+        repository.forceInactive.mockResolvedValue(
+            sampleVehicle({ status: 'inactive' }),
+        );
+        repository.artifactsFor.mockResolvedValue({
+            images: [],
+            documents: [],
+            features: [],
+        });
+        repository.availabilityBlocks.mockResolvedValue([]);
+        const detail = await service.forceInactive(
+            'admin-1',
+            'veh-1',
+            'safety hold',
+        );
+        expect(repository.forceInactive).toHaveBeenCalledWith(
+            'admin-1',
+            'veh-1',
+            'safety hold',
+            ['active', 'inactive', 'rejected', 'draft'],
+            'tx',
+        );
+        expect(detail.status).toBe('inactive');
+        expect(detail.availabilityBlocks).toEqual([]);
+    });
 });
