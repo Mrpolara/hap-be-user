@@ -5,6 +5,11 @@ import {
     NotFoundError,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
+import {
+    adminListPage,
+    resolveAdminListQuery,
+    type AdminListPage,
+} from '@/common/http/admin-list-page';
 import { maskStoredDocumentNumber } from '@/common/security/document-number-cipher';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
 import type {
@@ -12,6 +17,7 @@ import type {
     VehicleDocument,
     VehicleExtraFeature,
     VehicleImage,
+    VehicleStatus,
 } from '@/database/types';
 import {
     toOwnerVehicleDocumentView,
@@ -25,6 +31,10 @@ import {
 } from '@/modules/owners/required-vehicle-documents';
 
 import { AdminVehiclesRepository } from './admin-vehicles.repository';
+import {
+    ADMIN_VEHICLE_SORT_FIELDS,
+    type ListAdminVehiclesQueryDto,
+} from './dto/list-admin-vehicles.query.dto';
 
 /*
  * Admin vehicle review.
@@ -41,14 +51,36 @@ export class VehiclesService {
     ) {}
 
     /*
-     * Pending queue. Each row is the owner read model with masked documents.
+     * Vehicle queue with search, whitelist sort, filters, and page totals.
+     * Omitting status keeps the pending_verification review queue. Each row
+     * is the owner read model with masked documents.
      */
-    async listPending(): Promise<OwnerVehicleView[]> {
-        const rows = await this.vehicles.listPending();
+    async list(
+        query: ListAdminVehiclesQueryDto,
+    ): Promise<AdminListPage<OwnerVehicleView>> {
+        const list = resolveAdminListQuery(
+            query,
+            ADMIN_VEHICLE_SORT_FIELDS,
+            'submittedAt',
+        );
+        const statuses: VehicleStatus[] = query.status
+            ? [query.status]
+            : ['pending_verification'];
+        const { rows, total } = await this.vehicles.list({
+            statuses,
+            vehicleType: query.vehicleType,
+            ownerId: query.ownerId,
+            cityId: query.cityId,
+            q: list.q,
+            sortBy: list.sortBy,
+            sortOrder: list.sortOrder,
+            limit: list.limit,
+            offset: list.offset,
+        });
         const artifacts = await this.vehicles.artifactsFor(
             rows.map((vehicle) => vehicle.id),
         );
-        return rows.map((vehicle) =>
+        const items = rows.map((vehicle) =>
             this.toView(
                 vehicle,
                 artifacts.images.filter(
@@ -62,6 +94,7 @@ export class VehiclesService {
                 ),
             ),
         );
+        return adminListPage(items, total, list.page, list.limit);
     }
 
     /*

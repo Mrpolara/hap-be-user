@@ -6,6 +6,7 @@ import {
     Param,
     ParseUUIDPipe,
     Post,
+    Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 
@@ -13,6 +14,7 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
+import { ListAdminVehiclesQueryDto } from './dto/list-admin-vehicles.query.dto';
 import { ReviewVehicleRequestDto } from './dto/review-vehicle.request.dto';
 import { VehiclesService } from './vehicles.service';
 
@@ -27,12 +29,16 @@ import { VehiclesService } from './vehicles.service';
 export class VehiclesController {
     constructor(private readonly vehiclesService: VehiclesService) {}
 
+    /*
+     * Vehicle queue with search, sort whitelist, filters, and pagination.
+     * No status returns pending_verification. platform_admin and sub_admin.
+     */
     @Get()
     @ApiOkResponse()
-    async listPending() {
+    async list(@Query() query: ListAdminVehiclesQueryDto) {
         return apiSuccess(
-            'Pending vehicles retrieved successfully',
-            await this.vehiclesService.listPending(),
+            'Vehicles retrieved successfully',
+            await this.vehiclesService.list(query),
         );
     }
 

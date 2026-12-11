@@ -43,7 +43,7 @@ describe('Admin VehiclesService', () => {
         artifactsFor: jest.fn(),
         requiredDocumentTypes: jest.fn(),
         review: jest.fn(),
-        listPending: jest.fn(),
+        list: jest.fn(),
     };
     let service: VehiclesService;
 
@@ -57,6 +57,35 @@ describe('Admin VehiclesService', () => {
             } as never,
             { getOrThrow: () => KEY } as never,
         );
+    });
+
+    it('lists the pending review queue with pagination when status is omitted', async () => {
+        repository.list.mockResolvedValue({
+            rows: [sampleVehicle()],
+            total: 1,
+        });
+        repository.artifactsFor.mockResolvedValue({
+            images: [],
+            documents: [],
+            features: [],
+        });
+        const page = await service.list({});
+        expect(repository.list).toHaveBeenCalledWith(
+            expect.objectContaining({
+                statuses: ['pending_verification'],
+                sortBy: 'submittedAt',
+                sortOrder: 'desc',
+                limit: 20,
+                offset: 0,
+            }),
+        );
+        expect(page).toMatchObject({
+            page: 1,
+            limit: 20,
+            total: 1,
+        });
+        expect(page.items).toHaveLength(1);
+        expect(page.items[0].id).toBe('veh-1');
     });
 
     it('does not approve or write an audit when the configured packet is incomplete', async () => {

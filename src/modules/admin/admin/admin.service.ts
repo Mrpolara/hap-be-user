@@ -4,11 +4,20 @@ import {
     NotFoundError,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
+import {
+    adminListPage,
+    resolveAdminListQuery,
+    type AdminListPage,
+} from '@/common/http/admin-list-page';
 import { DatabaseTransaction } from '@/database/database-transaction.service';
 import type { DocumentStatus, UserDocument } from '@/database/types';
 import { FirebaseStorageService } from '@/integrations/firebase/firebase-storage.service';
 import { UsersDocumentsService } from '@/modules/users/users-documents/users-documents.service';
 
+import {
+    ADMIN_DOCUMENT_SORT_FIELDS,
+    type ListAdminDocumentsQueryDto,
+} from '../dto/list-admin-documents.query.dto';
 import { AdminRepository } from './admin.repository';
 
 export type AdminDocumentView = {
@@ -40,15 +49,33 @@ export class AdminService {
     ) {}
 
     /*
-     * KYC queue. Omitting status returns pending and under_review.
-     * Numbers are masked. Each row includes a signed read URL for that user.
+     * KYC queue with search, whitelist sort, filters, and page totals.
+     * Omitting status returns pending and under_review. Numbers are masked.
+     * Each row includes a signed read URL for that user.
      */
-    async listDocuments(status?: DocumentStatus): Promise<AdminDocumentView[]> {
-        const statuses: DocumentStatus[] = status
-            ? [status]
+    async listDocuments(
+        query: ListAdminDocumentsQueryDto,
+    ): Promise<AdminListPage<AdminDocumentView>> {
+        const list = resolveAdminListQuery(
+            query,
+            ADMIN_DOCUMENT_SORT_FIELDS,
+            'createdAt',
+        );
+        const statuses: DocumentStatus[] = query.status
+            ? [query.status]
             : ['pending', 'under_review'];
-        const rows = await this.admin.listDocuments(statuses);
-        return Promise.all(rows.map((document) => this.toView(document)));
+        const { rows, total } = await this.admin.listDocuments({
+            statuses,
+            documentType: query.documentType,
+            userId: query.userId,
+            q: list.q,
+            sortBy: list.sortBy,
+            sortOrder: list.sortOrder,
+            limit: list.limit,
+            offset: list.offset,
+        });
+        const items = await Promise.all(rows.map((document) => this.toView(document)));
+        return adminListPage(items, total, list.page, list.limit);
     }
 
     /*

@@ -1,13 +1,42 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    ilike,
+    inArray,
+    or,
+    type SQL,
+} from 'drizzle-orm';
 
+import type { AdminSortOrder } from '@/common/http/admin-list-query.dto';
+import { escapeIlike, isUuid } from '@/common/http/admin-list-search';
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
     DrizzleDbOrTx,
 } from '@/database/database-drizzle.types';
-import { auditLogs, userDocuments } from '@/database/schema';
-import type { DocumentStatus, UserDocument } from '@/database/types';
+import { auditLogs, userDocuments, users } from '@/database/schema';
+import type {
+    DocumentStatus,
+    DocumentType,
+    UserDocument,
+} from '@/database/types';
+
+import type { AdminDocumentSortBy } from '../dto/list-admin-documents.query.dto';
+
+export type AdminDocumentListFilter = {
+    statuses: DocumentStatus[];
+    documentType?: DocumentType;
+    userId?: string;
+    q?: string;
+    sortBy: AdminDocumentSortBy;
+    sortOrder: AdminSortOrder;
+    limit: number;
+    offset: number;
+};
 
 /*
  * Persistence for admin document decisions.
@@ -18,15 +47,32 @@ export class AdminRepository {
     constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
     /*
-     * Review queue. The caller chooses the statuses. Newest submissions first.
-     * This read does not write verified_at or any other retention anchor.
+     * Review queue with search, whitelist sort, filters, and offset pagination.
+     * Join to users is only for q (phone / name). Document numbers stay out of
+     * the search predicate because they are ciphertext.
      */
-    async listDocuments(statuses: DocumentStatus[]): Promise<UserDocument[]> {
-        return this.db
-            .select()
+    async listDocuments(
+        filter: AdminDocumentListFilter,
+    ): Promise<{ rows: UserDocument[]; total: number }> {
+        const where = this.listWhere(filter);
+        const order = this.orderBy(filter.sortBy, filter.sortOrder);
+        const [totalRow] = await this.db
+            .select({ total: count() })
             .from(userDocuments)
-            .where(inArray(userDocuments.status, statuses))
-            .orderBy(desc(userDocuments.createdAt));
+            .leftJoin(users, eq(userDocuments.userId, users.id))
+            .where(where);
+        const rows = await this.db
+            .select({ document: userDocuments })
+            .from(userDocuments)
+            .leftJoin(users, eq(userDocuments.userId, users.id))
+            .where(where)
+            .orderBy(...order)
+            .limit(filter.limit)
+            .offset(filter.offset);
+        return {
+            rows: rows.map((row) => row.document),
+            total: Number(totalRow?.total ?? 0),
+        };
     }
 
     /*
@@ -70,5 +116,42 @@ export class AdminRepository {
             metadata: reason ? { reason } : null,
         });
         return document;
+    }
+
+    private listWhere(filter: AdminDocumentListFilter): SQL | undefined {
+        const parts: SQL[] = [
+            inArray(userDocuments.status, filter.statuses),
+        ];
+        if (filter.documentType) {
+            parts.push(eq(userDocuments.documentType, filter.documentType));
+        }
+        if (filter.userId) {
+            parts.push(eq(userDocuments.userId, filter.userId));
+        }
+        if (filter.q) {
+            const pattern = `%${escapeIlike(filter.q)}%`;
+            const searchParts: SQL[] = [
+                ilike(users.phoneE164, pattern),
+                ilike(users.firstName, pattern),
+                ilike(users.lastName, pattern),
+            ];
+            if (isUuid(filter.q)) {
+                searchParts.unshift(eq(userDocuments.userId, filter.q));
+            }
+            parts.push(or(...searchParts)!);
+        }
+        return and(...parts);
+    }
+
+    private orderBy(sortBy: AdminDocumentSortBy, sortOrder: AdminSortOrder) {
+        const column = {
+            createdAt: userDocuments.createdAt,
+            updatedAt: userDocuments.updatedAt,
+            reviewedAt: userDocuments.reviewedAt,
+            status: userDocuments.status,
+            documentType: userDocuments.documentType,
+        }[sortBy];
+        const primary = sortOrder === 'asc' ? asc(column) : desc(column);
+        return [primary, desc(userDocuments.id)] as const;
     }
 }

@@ -34,28 +34,56 @@ describe('AdminService document queue', () => {
     });
 
     it('lists pending and under-review documents when status is omitted', async () => {
-        admin.listDocuments.mockResolvedValue([document]);
+        admin.listDocuments.mockResolvedValue({ rows: [document], total: 1 });
         documents.maskStoredNumber.mockReturnValue('GJ**');
         storage.signedRead.mockResolvedValue('https://signed.example/doc');
-        const rows = await service.listDocuments();
-        expect(admin.listDocuments).toHaveBeenCalledWith([
-            'pending',
-            'under_review',
-        ]);
-        expect(rows).toEqual([
+        const page = await service.listDocuments({});
+        expect(admin.listDocuments).toHaveBeenCalledWith(
             expect.objectContaining({
-                id: 'document-1',
-                userId: 'user-1',
-                documentNumber: 'GJ**',
-                downloadUrl: 'https://signed.example/doc',
+                statuses: ['pending', 'under_review'],
+                sortBy: 'createdAt',
+                sortOrder: 'desc',
+                limit: 20,
+                offset: 0,
             }),
-        ]);
-        expect(rows[0]).not.toHaveProperty('storageKey');
+        );
+        expect(page).toEqual({
+            items: [
+                expect.objectContaining({
+                    id: 'document-1',
+                    userId: 'user-1',
+                    documentNumber: 'GJ**',
+                    downloadUrl: 'https://signed.example/doc',
+                }),
+            ],
+            page: 1,
+            limit: 20,
+            total: 1,
+        });
+        expect(page.items[0]).not.toHaveProperty('storageKey');
     });
 
-    it('lists one status when the caller asks for it', async () => {
-        admin.listDocuments.mockResolvedValue([]);
-        await service.listDocuments('rejected');
-        expect(admin.listDocuments).toHaveBeenCalledWith(['rejected']);
+    it('lists one status when the caller asks for it and pages', async () => {
+        admin.listDocuments.mockResolvedValue({ rows: [], total: 0 });
+        await service.listDocuments({
+            status: 'rejected',
+            page: 2,
+            limit: 10,
+            sortBy: 'status',
+            sortOrder: 'asc',
+            documentType: 'identity',
+            userId: '11111111-1111-4111-8111-111111111111',
+            q: 'vaidik',
+        });
+        expect(admin.listDocuments).toHaveBeenCalledWith({
+            statuses: ['rejected'],
+            documentType: 'identity',
+            userId: '11111111-1111-4111-8111-111111111111',
+            q: 'vaidik',
+            sortBy: 'status',
+            sortOrder: 'asc',
+            limit: 10,
+            offset: 10,
+        });
     });
 });

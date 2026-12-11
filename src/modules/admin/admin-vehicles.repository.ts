@@ -1,6 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    ilike,
+    inArray,
+    or,
+    type SQL,
+} from 'drizzle-orm';
 
+import type { AdminSortOrder } from '@/common/http/admin-list-query.dto';
+import { escapeIlike, isUuid } from '@/common/http/admin-list-search';
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
@@ -13,11 +25,30 @@ import {
     vehicleImages,
     vehicles,
 } from '@/database/schema';
+import type {
+    Vehicle,
+    VehicleStatus,
+    VehicleType,
+} from '@/database/types';
 import type { VehicleArtifacts } from '@/modules/owners/owners-vehicles.repository';
 import {
     loadRequiredVehicleDocumentTypes,
     type RequiredVehicleDocumentConfig,
 } from '@/modules/owners/required-vehicle-documents';
+
+import type { AdminVehicleSortBy } from './dto/list-admin-vehicles.query.dto';
+
+export type AdminVehicleListFilter = {
+    statuses: VehicleStatus[];
+    vehicleType?: VehicleType;
+    ownerId?: string;
+    cityId?: string;
+    q?: string;
+    sortBy: AdminVehicleSortBy;
+    sortOrder: AdminSortOrder;
+    limit: number;
+    offset: number;
+};
 
 /*
  * Persistence for admin vehicle review.
@@ -36,12 +67,30 @@ export class AdminVehiclesRepository {
         return loadRequiredVehicleDocumentTypes(db);
     }
 
-    listPending(db: DrizzleDbOrTx = this.db) {
-        return db
+    /*
+     * Admin vehicle queue with search, whitelist sort, filters, and totals.
+     */
+    async list(
+        filter: AdminVehicleListFilter,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<{ rows: Vehicle[]; total: number }> {
+        const where = this.listWhere(filter);
+        const order = this.orderBy(filter.sortBy, filter.sortOrder);
+        const [totalRow] = await db
+            .select({ total: count() })
+            .from(vehicles)
+            .where(where);
+        const rows = await db
             .select()
             .from(vehicles)
-            .where(eq(vehicles.status, 'pending_verification'))
-            .orderBy(desc(vehicles.submittedAt), desc(vehicles.id));
+            .where(where)
+            .orderBy(...order)
+            .limit(filter.limit)
+            .offset(filter.offset);
+        return {
+            rows,
+            total: Number(totalRow?.total ?? 0),
+        };
     }
 
     /*
@@ -130,5 +179,48 @@ export class AdminVehiclesRepository {
             metadata: reason ? { reason } : null,
         });
         return vehicle;
+    }
+
+    private listWhere(filter: AdminVehicleListFilter): SQL | undefined {
+        const parts: SQL[] = [inArray(vehicles.status, filter.statuses)];
+        if (filter.vehicleType) {
+            parts.push(eq(vehicles.vehicleType, filter.vehicleType));
+        }
+        if (filter.ownerId) {
+            parts.push(eq(vehicles.ownerId, filter.ownerId));
+        }
+        if (filter.cityId) {
+            parts.push(eq(vehicles.cityId, filter.cityId));
+        }
+        if (filter.q) {
+            const pattern = `%${escapeIlike(filter.q)}%`;
+            const normalized = filter.q
+                .toUpperCase()
+                .replace(/\s+/g, '');
+            const searchParts: SQL[] = [
+                ilike(vehicles.brand, pattern),
+                ilike(vehicles.model, pattern),
+                ilike(vehicles.registrationNumberNormalized, `%${escapeIlike(normalized)}%`),
+            ];
+            if (isUuid(filter.q)) {
+                searchParts.unshift(eq(vehicles.id, filter.q));
+            }
+            parts.push(or(...searchParts)!);
+        }
+        return and(...parts);
+    }
+
+    private orderBy(sortBy: AdminVehicleSortBy, sortOrder: AdminSortOrder) {
+        const column = {
+            submittedAt: vehicles.submittedAt,
+            createdAt: vehicles.createdAt,
+            updatedAt: vehicles.updatedAt,
+            reviewedAt: vehicles.reviewedAt,
+            status: vehicles.status,
+            dailyRate: vehicles.dailyRate,
+            brand: vehicles.brand,
+        }[sortBy];
+        const primary = sortOrder === 'asc' ? asc(column) : desc(column);
+        return [primary, desc(vehicles.id)] as const;
     }
 }

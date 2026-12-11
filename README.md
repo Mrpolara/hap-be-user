@@ -107,8 +107,13 @@ health, public vehicle discovery (`GET /api/v1/vehicles` and
 `countryCode`, `stateCode`, and `city` from that catalog and returns the
 stored `cities.id` used by vehicle create. `GET /api/v1/admin/documents`
 lists KYC documents for `platform_admin` (pending and under review when
-`status` is omitted). `GET /api/v1/admin/disputes` lists disputes for
-`platform_admin` and `sub_admin` (open when `status` is omitted).
+`status` is omitted) with search, whitelist sort, filters, and pagination.
+`GET /api/v1/admin/vehicles` lists vehicles for `platform_admin` and
+`sub_admin` (pending verification when `status` is omitted) under the same
+list contract. `GET /api/v1/admin/disputes` lists disputes for
+`platform_admin` and `sub_admin` (open when `status` is omitted) with the
+same contract. See [`docs/admin-list-contract.md`](docs/admin-list-contract.md)
+and [`docs/admin-ops.md`](docs/admin-ops.md).
 The webhook is public and accepts a body only after the Razorpay signature
 matches the raw bytes and `RAZORPAY_WEBHOOK_SECRET`. A bearer token on discovery is optional. When it
 is valid, each vehicle includes `isFavorite`. Anonymous responses include
@@ -327,6 +332,20 @@ npm run expire:booking-holds
 `platform_settings.owner_approval_deadline_minutes` (default 1440, 24 hours).
 Changing that setting changes which open requests the next run expires.
 The command does not read `hold_expires_at` and does not call a payment provider.
+
+### Ops job schedule (bootstrap)
+
+Schedule from the host (cron/systemd). Cadence and one-time seeds are
+documented in [`docs/admin-ops.md`](docs/admin-ops.md):
+
+| Script | Cadence |
+|---|---|
+| `npm run expire:booking-holds` | ~1 minute |
+| `npm run jobs:no-show` | 5–15 minutes |
+| `npm run jobs:release-deposits` | 5–15 minutes |
+| `npm run jobs:create-payouts` | 5–15 minutes |
+| `npm run seed:india-tax-rule` | once per database |
+| `npm run seed:admin` | first platform_admin bootstrap |
 
 ## Local verification
 

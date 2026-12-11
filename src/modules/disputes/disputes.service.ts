@@ -7,6 +7,11 @@ import {
     PersistenceInvariantException,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
+import {
+    adminListPage,
+    resolveAdminListQuery,
+    type AdminListPage,
+} from '@/common/http/admin-list-page';
 import { fromPaise, toPaise } from '@/common/money/paise';
 import { depositReleasePaise, ownerPayoutPaise } from '@/common/money/payout';
 import { postgresUniqueViolation } from '@/common/persistence/postgres-error';
@@ -15,6 +20,10 @@ import type { Booking } from '@/database/types';
 
 import { toDisputeView, type DisputeView } from './dispute.mapper';
 import { DisputesRepository } from './disputes.repository';
+import {
+    ADMIN_DISPUTE_SORT_FIELDS,
+    type ListAdminDisputesQueryDto,
+} from './dto/list-admin-disputes.query.dto';
 import { OpenDisputeRequestDto } from './dto/open-dispute.request.dto';
 import { ResolveDisputeRequestDto } from './dto/resolve-dispute.request.dto';
 
@@ -32,20 +41,41 @@ export class DisputesService {
     ) {}
 
     /*
+     * Admin queue with search, whitelist sort, filters, and page totals.
+     * Omitting status returns open disputes. Evidence ids stay document refs.
+     */
+    async list(
+        query: ListAdminDisputesQueryDto,
+    ): Promise<AdminListPage<DisputeView>> {
+        const list = resolveAdminListQuery(
+            query,
+            ADMIN_DISPUTE_SORT_FIELDS,
+            'openedAt',
+        );
+        const { rows, total } = await this.disputes.list({
+            status: query.status ?? 'open',
+            bookingId: query.bookingId,
+            openedBy: query.openedBy,
+            q: list.q,
+            sortBy: list.sortBy,
+            sortOrder: list.sortOrder,
+            limit: list.limit,
+            offset: list.offset,
+        });
+        return adminListPage(
+            rows.map((row) => toDisputeView(row)),
+            total,
+            list.page,
+            list.limit,
+        );
+    }
+
+    /*
      * Owner opens one dispute after completion, while the snapshotted window
      * is still open. The booking lock is held across the checks and the
      * insert. A payout item or an existing dispute row rejects the open.
      * Customers are rejected by the owner role before this method runs.
      */
-    /*
-     * Admin queue. Omitting status returns open disputes. Resolved rows are
-     * available with status=resolved. Evidence ids stay document refs.
-     */
-    async list(status: 'open' | 'resolved' = 'open'): Promise<DisputeView[]> {
-        const rows = await this.disputes.listByStatus(status);
-        return rows.map((row) => toDisputeView(row));
-    }
-
     async open(
         ownerId: string,
         bookingId: string,

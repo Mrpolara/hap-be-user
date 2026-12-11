@@ -30,15 +30,15 @@ export class AdminController {
     constructor(private readonly adminService: AdminService) {}
 
     /*
-     * KYC queue. No status returns pending and under_review.
-     * platform_admin only, same as verify and reject.
+     * KYC queue with search, sort whitelist, filters, and pagination.
+     * No status returns pending and under_review. platform_admin only.
      */
     @Get()
     @ApiOkResponse()
     async list(@Query() query: ListAdminDocumentsQueryDto) {
         return apiSuccess(
             'User documents retrieved successfully',
-            await this.adminService.listDocuments(query.status),
+            await this.adminService.listDocuments(query),
         );
     }
 

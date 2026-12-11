@@ -34,15 +34,15 @@ export class AdminDisputesController {
     constructor(private readonly disputes: DisputesService) {}
 
     /*
-     * Dispute queue. No status returns open rows. platform_admin and
-     * sub_admin, same as resolve.
+     * Dispute queue with search, sort whitelist, filters, and pagination.
+     * No status returns open rows. platform_admin and sub_admin.
      */
     @Get()
     @ApiOkResponse()
     async list(@Query() query: ListAdminDisputesQueryDto) {
         return apiSuccess(
             DISPUTE_RESPONSE_MESSAGES.LIST,
-            await this.disputes.list(query.status),
+            await this.disputes.list(query),
         );
     }
 

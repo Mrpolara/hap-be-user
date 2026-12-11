@@ -1,6 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    ilike,
+    inArray,
+    isNotNull,
+    or,
+    sql,
+    type SQL,
+} from 'drizzle-orm';
 
+import type { AdminSortOrder } from '@/common/http/admin-list-query.dto';
+import { escapeIlike, isUuid } from '@/common/http/admin-list-search';
 import { DRIZZLE_DB } from '@/database/database.constants';
 import type {
     DrizzleDb,
@@ -15,6 +29,19 @@ import {
 } from '@/database/schema';
 import type { Booking, Dispute } from '@/database/types';
 
+import type { AdminDisputeSortBy } from './dto/list-admin-disputes.query.dto';
+
+export type AdminDisputeListFilter = {
+    status: Dispute['status'];
+    bookingId?: string;
+    openedBy?: string;
+    q?: string;
+    sortBy: AdminDisputeSortBy;
+    sortOrder: AdminSortOrder;
+    limit: number;
+    offset: number;
+};
+
 /*
  * Dispute persistence. The booking row lock is taken before an open or a
  * resolve so a deposit release or a payout insert cannot commit against a
@@ -25,14 +52,29 @@ export class DisputesRepository {
     constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
     /*
-     * Admin queue. One status at a time, newest open or resolved row first.
+     * Admin queue with search, whitelist sort, filters, and page totals.
+     * One status at a time (default open from the service).
      */
-    async listByStatus(status: Dispute['status']): Promise<Dispute[]> {
-        return this.db
+    async list(
+        filter: AdminDisputeListFilter,
+    ): Promise<{ rows: Dispute[]; total: number }> {
+        const where = this.listWhere(filter);
+        const order = this.orderBy(filter.sortBy, filter.sortOrder);
+        const [totalRow] = await this.db
+            .select({ total: count() })
+            .from(disputes)
+            .where(where);
+        const rows = await this.db
             .select()
             .from(disputes)
-            .where(eq(disputes.status, status))
-            .orderBy(desc(disputes.openedAt));
+            .where(where)
+            .orderBy(...order)
+            .limit(filter.limit)
+            .offset(filter.offset);
+        return {
+            rows,
+            total: Number(totalRow?.total ?? 0),
+        };
     }
 
     /*
@@ -207,5 +249,37 @@ export class DisputesRepository {
             .where(and(eq(disputes.id, id), eq(disputes.status, 'open')))
             .returning();
         return row;
+    }
+
+    private listWhere(filter: AdminDisputeListFilter): SQL | undefined {
+        const parts: SQL[] = [eq(disputes.status, filter.status)];
+        if (filter.bookingId) {
+            parts.push(eq(disputes.bookingId, filter.bookingId));
+        }
+        if (filter.openedBy) {
+            parts.push(eq(disputes.openedBy, filter.openedBy));
+        }
+        if (filter.q) {
+            const pattern = `%${escapeIlike(filter.q)}%`;
+            const searchParts: SQL[] = [ilike(disputes.reason, pattern)];
+            if (isUuid(filter.q)) {
+                searchParts.unshift(
+                    eq(disputes.id, filter.q),
+                    eq(disputes.bookingId, filter.q),
+                );
+            }
+            parts.push(or(...searchParts)!);
+        }
+        return and(...parts);
+    }
+
+    private orderBy(sortBy: AdminDisputeSortBy, sortOrder: AdminSortOrder) {
+        const column = {
+            openedAt: disputes.openedAt,
+            resolvedAt: disputes.resolvedAt,
+            status: disputes.status,
+        }[sortBy];
+        const primary = sortOrder === 'asc' ? asc(column) : desc(column);
+        return [primary, desc(disputes.id)] as const;
     }
 }
