@@ -315,7 +315,7 @@ export class PaymentsRepository {
      */
     async markBookingCancelled(
         id: string,
-        customerId: string,
+        cancelledBy: string,
         reason: string | null,
         db: DrizzleDbOrTx,
     ): Promise<Booking | undefined> {
@@ -325,7 +325,7 @@ export class PaymentsRepository {
             .set({
                 status: 'cancelled',
                 cancelledAt: now,
-                cancelledBy: customerId,
+                cancelledBy,
                 cancellationReason: reason,
                 depositStatus: 'released',
                 updatedAt: now,

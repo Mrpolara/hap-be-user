@@ -20,6 +20,7 @@ import type {
 } from '@/database/database-drizzle.types';
 import {
     auditLogs,
+    vehicleAvailabilityBlocks,
     vehicleDocuments,
     vehicleExtrasFeatures,
     vehicleImages,
@@ -37,6 +38,16 @@ import {
 } from '@/modules/owners/required-vehicle-documents';
 
 import type { AdminVehicleSortBy } from './dto/list-admin-vehicles.query.dto';
+
+export type AdminAvailabilityBlock = {
+    id: string;
+    vehicleId: string;
+    startsAt: Date;
+    endsAt: Date;
+    reason: string | null;
+    createdBy: string;
+    createdAt: Date;
+};
 
 export type AdminVehicleListFilter = {
     statuses: VehicleStatus[];
@@ -139,6 +150,78 @@ export class AdminVehiclesRepository {
             .where(inArray(vehicleExtrasFeatures.vehicleId, vehicleIds))
             .orderBy(asc(vehicleExtrasFeatures.createdAt));
         return { images, documents, features };
+    }
+
+    /*
+     * Single vehicle row for admin detail. Soft inventory states are all visible.
+     */
+    async findById(
+        vehicleId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<Vehicle | undefined> {
+        const [vehicle] = await db
+            .select()
+            .from(vehicles)
+            .where(eq(vehicles.id, vehicleId))
+            .limit(1);
+        return vehicle;
+    }
+
+    /*
+     * Owner-created availability blocks for the admin vehicle detail screen.
+     */
+    async availabilityBlocks(
+        vehicleId: string,
+        db: DrizzleDbOrTx = this.db,
+    ): Promise<AdminAvailabilityBlock[]> {
+        return db
+            .select({
+                id: vehicleAvailabilityBlocks.id,
+                vehicleId: vehicleAvailabilityBlocks.vehicleId,
+                startsAt: vehicleAvailabilityBlocks.startsAt,
+                endsAt: vehicleAvailabilityBlocks.endsAt,
+                reason: vehicleAvailabilityBlocks.reason,
+                createdBy: vehicleAvailabilityBlocks.createdBy,
+                createdAt: vehicleAvailabilityBlocks.createdAt,
+            })
+            .from(vehicleAvailabilityBlocks)
+            .where(eq(vehicleAvailabilityBlocks.vehicleId, vehicleId))
+            .orderBy(asc(vehicleAvailabilityBlocks.startsAt));
+    }
+
+    /*
+     * Forces inactive from active (or other non-pending states the service allows).
+     * Commits with vehicle.force_inactive audit in the same transaction.
+     */
+    async forceInactive(
+        actorId: string,
+        vehicleId: string,
+        reason: string | null,
+        allowedFrom: VehicleStatus[],
+        tx: DrizzleDbOrTx,
+    ): Promise<Vehicle | undefined> {
+        const [vehicle] = await tx
+            .update(vehicles)
+            .set({
+                status: 'inactive',
+                updatedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(vehicles.id, vehicleId),
+                    inArray(vehicles.status, allowedFrom),
+                ),
+            )
+            .returning();
+        if (!vehicle) return undefined;
+        await tx.insert(auditLogs).values({
+            actorId,
+            action: 'vehicle.force_inactive',
+            entityType: 'vehicle',
+            entityId: vehicleId,
+            metadata: reason ? { reason } : null,
+        });
+        return vehicle;
     }
 
     /*

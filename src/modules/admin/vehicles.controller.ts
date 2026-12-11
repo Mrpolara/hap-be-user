@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '@/modules/auth/auth.types';
 import { CurrentUser } from '@/modules/auth/decorators/current-user.decorator';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 
+import { ForceInactiveVehicleRequestDto } from './dto/force-inactive-vehicle.request.dto';
 import { ListAdminVehiclesQueryDto } from './dto/list-admin-vehicles.query.dto';
 import { ReviewVehicleRequestDto } from './dto/review-vehicle.request.dto';
 import { VehiclesService } from './vehicles.service';
@@ -31,7 +32,7 @@ export class VehiclesController {
 
     /*
      * Vehicle queue with search, sort whitelist, filters, and pagination.
-     * No status returns pending_verification. platform_admin and sub_admin.
+     * No status returns pending_verification. Pass status to list other states.
      */
     @Get()
     @ApiOkResponse()
@@ -39,6 +40,18 @@ export class VehiclesController {
         return apiSuccess(
             'Vehicles retrieved successfully',
             await this.vehiclesService.list(query),
+        );
+    }
+
+    /*
+     * Vehicle detail with images, masked docs, features, and availability blocks.
+     */
+    @Get(':id')
+    @ApiOkResponse()
+    async get(@Param('id', new ParseUUIDPipe()) vehicleId: string) {
+        return apiSuccess(
+            'Vehicle retrieved successfully',
+            await this.vehiclesService.get(vehicleId),
         );
     }
 
@@ -64,6 +77,26 @@ export class VehiclesController {
         return apiSuccess(
             'Vehicle rejected successfully',
             await this.vehiclesService.reject(
+                actor.userId,
+                vehicleId,
+                body.reason,
+            ),
+        );
+    }
+
+    /*
+     * Force inactive so the listing leaves discovery. Not for pending_verification.
+     */
+    @Post(':id/force-inactive')
+    @ApiOkResponse()
+    async forceInactive(
+        @CurrentUser() actor: AuthenticatedUser,
+        @Param('id', new ParseUUIDPipe()) vehicleId: string,
+        @Body() body: ForceInactiveVehicleRequestDto,
+    ) {
+        return apiSuccess(
+            'Vehicle forced inactive successfully',
+            await this.vehiclesService.forceInactive(
                 actor.userId,
                 vehicleId,
                 body.reason,

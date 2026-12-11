@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import {
+    ConflictError,
     NotFoundError,
     ValidationError,
 } from '@/common/exceptions/domain.exception';
@@ -30,11 +31,25 @@ import {
     requiredTypesFor,
 } from '@/modules/owners/required-vehicle-documents';
 
-import { AdminVehiclesRepository } from './admin-vehicles.repository';
+import {
+    AdminVehiclesRepository,
+    type AdminAvailabilityBlock,
+} from './admin-vehicles.repository';
 import {
     ADMIN_VEHICLE_SORT_FIELDS,
     type ListAdminVehiclesQueryDto,
 } from './dto/list-admin-vehicles.query.dto';
+
+export type AdminVehicleDetail = OwnerVehicleView & {
+    availabilityBlocks: AdminAvailabilityBlock[];
+};
+
+const FORCE_INACTIVE_FROM: VehicleStatus[] = [
+    'active',
+    'inactive',
+    'rejected',
+    'draft',
+];
 
 /*
  * Admin vehicle review.
@@ -95,6 +110,98 @@ export class VehiclesService {
             ),
         );
         return adminListPage(items, total, list.page, list.limit);
+    }
+
+    /*
+     * Admin vehicle detail with images, masked docs, features, and blocks.
+     * Consistent multi-read uses one transaction so the UI does not see torn state.
+     */
+    async get(vehicleId: string): Promise<AdminVehicleDetail> {
+        return this.database.transaction(async (tx) => {
+            const vehicle = await this.vehicles.findById(vehicleId, tx);
+            if (!vehicle) throw new NotFoundError('Vehicle not found');
+            const artifacts = await this.vehicles.artifactsFor(
+                [vehicleId],
+                tx,
+            );
+            const availabilityBlocks = await this.vehicles.availabilityBlocks(
+                vehicleId,
+                tx,
+            );
+            return {
+                ...this.toView(
+                    vehicle,
+                    artifacts.images,
+                    artifacts.documents,
+                    artifacts.features,
+                ),
+                availabilityBlocks,
+            };
+        });
+    }
+
+    /*
+     * Removes a vehicle from discovery by forcing inactive.
+     * pending_verification stays on the approve/reject path. Already inactive
+     * is idempotent. Draft/rejected/active may be forced inactive for ops.
+     */
+    async forceInactive(
+        actorId: string,
+        vehicleId: string,
+        reason?: string,
+    ): Promise<AdminVehicleDetail> {
+        const trimmed = reason?.trim() ? reason.trim() : null;
+        return this.database.transaction(async (tx) => {
+            const locked = await this.vehicles.lockById(vehicleId, tx);
+            if (!locked) throw new NotFoundError('Vehicle not found');
+            if (locked.status === 'pending_verification') {
+                throw new ConflictError(
+                    'Pending vehicles must be approved or rejected',
+                );
+            }
+            if (locked.status === 'inactive') {
+                const artifacts = await this.vehicles.artifactsFor(
+                    [vehicleId],
+                    tx,
+                );
+                const availabilityBlocks =
+                    await this.vehicles.availabilityBlocks(vehicleId, tx);
+                return {
+                    ...this.toView(
+                        locked,
+                        artifacts.images,
+                        artifacts.documents,
+                        artifacts.features,
+                    ),
+                    availabilityBlocks,
+                };
+            }
+            const updated = await this.vehicles.forceInactive(
+                actorId,
+                vehicleId,
+                trimmed,
+                FORCE_INACTIVE_FROM,
+                tx,
+            );
+            if (!updated) throw new ConflictError('Vehicle cannot be inactivated');
+            const artifacts = await this.vehicles.artifactsFor(
+                [vehicleId],
+                tx,
+            );
+            const availabilityBlocks = await this.vehicles.availabilityBlocks(
+                vehicleId,
+                tx,
+            );
+            return {
+                ...this.toView(
+                    updated,
+                    artifacts.images,
+                    artifacts.documents,
+                    artifacts.features,
+                ),
+                availabilityBlocks,
+            };
+        });
     }
 
     /*

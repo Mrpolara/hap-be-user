@@ -69,6 +69,28 @@ RBAC is unchanged. Mutation routes (verify/reject/approve/resolve) are unchanged
 
 ---
 
+---
+
+## Phase 1 routes (summary)
+
+| Route | Roles | Notes |
+|---|---|---|
+| `GET /admin/customers`, `GET /admin/customers/:id` | platform_admin, sub_admin | List contract; KYC + booking summary |
+| `GET /admin/owners`, `GET /admin/owners/:id` | platform_admin, sub_admin | List contract; verification + payout-ref present + vehicles |
+| `GET /admin/staff` | platform_admin | Staff holders list |
+| `POST /admin/users/:id/suspend`, `.../unsuspend` | platform_admin | Revokes sessions on suspend |
+| `POST /admin/users/:id/roles/grant`, `.../revoke` | platform_admin | `platform_admin` / `sub_admin` only |
+| `GET /admin/vehicles/:id` | platform_admin, sub_admin | Images/docs + availability blocks |
+| `POST /admin/vehicles/:id/force-inactive` | platform_admin, sub_admin | Not for pending_verification |
+| `GET /admin/bookings`, `GET /admin/bookings/:id` | platform_admin, sub_admin | List contract |
+| `POST /admin/bookings/:id/cancel` | platform_admin | Reuses cancel money rules + audit |
+| `GET /admin/payments`, `GET /admin/payments/:id` | platform_admin, sub_admin | Failures via `status=failed`; refunds on detail |
+| `GET /admin/payouts` | platform_admin, sub_admin | Ledger only; no transfer |
+| `GET/PATCH /admin/platform-settings` | platform_admin | `commission_bps` store-only / reserved |
+| `GET /admin/tax-rules` | platform_admin | Read-only |
+| `GET /admin/dashboard` | platform_admin, sub_admin | Ops counters |
+| `GET /admin/jobs`, `POST /admin/jobs/run-now` | platform_admin | Persisted runs; double-submit safe |
+
 Full product plan (all phases): [`admin-backend-plan.md`](./admin-backend-plan.md)
 (also mirrored at repo `docs/admin-backend-plan.md` for local browsing; that
 root `docs/` path is gitignored by beads).

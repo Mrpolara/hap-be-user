@@ -3,6 +3,7 @@
 import type {
     bookingStatusEnum,
     userRoleEnum,
+    userStatusEnum,
     verificationStatusEnum,
     documentStatusEnum,
     documentTypeEnum,
@@ -36,3 +37,5 @@ export type VerificationStatus =
     (typeof verificationStatusEnum.enumValues)[number];
 
 export type UserRole = (typeof userRoleEnum.enumValues)[number];
+
+export type UserStatus = (typeof userStatusEnum.enumValues)[number];

@@ -1,4 +1,7 @@
-import { ValidationError } from '@/common/exceptions/domain.exception';
+import {
+    ConflictError,
+    ValidationError,
+} from '@/common/exceptions/domain.exception';
 import type { Vehicle } from '@/database/types';
 
 import { VehiclesService } from './vehicles.service';
@@ -40,7 +43,10 @@ function sampleVehicle(overrides: Partial<Vehicle> = {}): Vehicle {
 describe('Admin VehiclesService', () => {
     const repository = {
         lockById: jest.fn(),
+        findById: jest.fn(),
         artifactsFor: jest.fn(),
+        availabilityBlocks: jest.fn(),
+        forceInactive: jest.fn(),
         requiredDocumentTypes: jest.fn(),
         review: jest.fn(),
         list: jest.fn(),
@@ -155,5 +161,38 @@ describe('Admin VehiclesService', () => {
         expect(view.status).toBe('active');
         expect(view.documents[0].documentNumber).toBe('RC**********');
         expect(JSON.stringify(view)).not.toContain(stored);
+    });
+
+    it('returns detail with availability blocks', async () => {
+        repository.findById.mockResolvedValue(
+            sampleVehicle({ status: 'active' }),
+        );
+        repository.artifactsFor.mockResolvedValue({
+            images: [],
+            documents: [],
+            features: [],
+        });
+        repository.availabilityBlocks.mockResolvedValue([
+            {
+                id: 'block-1',
+                vehicleId: 'veh-1',
+                startsAt: new Date(),
+                endsAt: new Date(),
+                reason: 'service',
+                createdBy: 'owner-1',
+                createdAt: new Date(),
+            },
+        ]);
+        const detail = await service.get('veh-1');
+        expect(detail.availabilityBlocks).toHaveLength(1);
+        expect(detail.status).toBe('active');
+    });
+
+    it('refuses force-inactive on pending_verification', async () => {
+        repository.lockById.mockResolvedValue(sampleVehicle());
+        await expect(
+            service.forceInactive('admin-1', 'veh-1'),
+        ).rejects.toBeInstanceOf(ConflictError);
+        expect(repository.forceInactive).not.toHaveBeenCalled();
     });
 });

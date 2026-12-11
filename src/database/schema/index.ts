@@ -29,3 +29,4 @@ export * from './audit-logs';
 export * from './tax-rules';
 export * from './booking-idempotency';
 export * from './platform-settings';
+export * from './job-runs';

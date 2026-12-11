@@ -186,12 +186,16 @@ export class PaymentsService {
      * its own line. A second call returns the cancelled booking and does
      * not call the provider again. The booking row stays locked for the
      * provider call and the refund insert.
+     * cancelledBy defaults to the booking customer. Admin cancel-support
+     * passes the staff actor id while still matching the booking customer.
      */
     refundCancellation(
         customerId: string,
         bookingId: string,
         reason: string | null,
+        cancelledBy?: string,
     ): Promise<BookingView> {
+        const actorId = cancelledBy ?? customerId;
         return this.database.transaction(async (tx) => {
             const booking = await this.payments.lockBooking(bookingId, tx);
             if (!booking || booking.customerId !== customerId) {
@@ -244,7 +248,7 @@ export class PaymentsService {
             }
             const cancelled = await this.payments.markBookingCancelled(
                 booking.id,
-                customerId,
+                actorId,
                 reason,
                 tx,
             );

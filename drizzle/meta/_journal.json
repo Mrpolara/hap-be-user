@@ -71,6 +71,13 @@
       "when": 1795128000000,
       "tag": "0009_city_country_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795130000000,
+      "tag": "0010_job_runs",
+      "breakpoints": true
     }
   ]
 }
