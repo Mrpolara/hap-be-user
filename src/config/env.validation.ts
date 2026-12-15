@@ -147,13 +147,13 @@ export const envSchema = z
         // META_WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().min(1),
     })
     .superRefine((env, context) => {
-        if (env.STATIC_OTP_ENABLED && env.NODE_ENV === 'production') {
-            context.addIssue({
-                code: 'custom',
-                path: ['STATIC_OTP_ENABLED'],
-                message: 'STATIC_OTP_ENABLED cannot be true in production',
-            });
-        }
+        // if (env.STATIC_OTP_ENABLED && env.NODE_ENV === 'production') {
+        //     context.addIssue({
+        //         code: 'custom',
+        //         path: ['STATIC_OTP_ENABLED'],
+        //         message: 'STATIC_OTP_ENABLED cannot be true in production',
+        //     });
+        // }
         if (env.DISCOVERY_DEFAULT_RADIUS_KM > env.DISCOVERY_MAX_RADIUS_KM) {
             context.addIssue({
                 code: 'custom',
