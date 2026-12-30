@@ -6,7 +6,7 @@
     "private": true,
     "license": "UNLICENSED",
     "engines": {
-        "node": ">=24.20.0 <25"
+        "node": ">=22.0.0"
     },
     "overrides": {
         "fastify": "5.12.2"
